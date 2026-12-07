@@ -77,11 +77,12 @@ fn extract_one(archive: &Path, dest: &Path) -> Result<()> {
                     continue;
                 }
                 a = if header.entry().is_file() {
-                    let out = dest.join(&rel);
-                    if let Some(p) = out.parent() {
+                    if let Some(p) = dest.join(&rel).parent() {
                         fs::create_dir_all(p)?;
                     }
-                    header.extract_to(&out).map_err(|e| anyhow!("rar extract failed: {e}"))?
+                    // Extract relative to `dest` (not to an explicit file path) so
+                    // RAR5 file references can find the earlier file they copy.
+                    header.extract_with_base(dest).map_err(|e| anyhow!("rar extract failed: {e}"))?
                 } else {
                     header.skip().map_err(|e| anyhow!("{e}"))?
                 };
@@ -215,6 +216,23 @@ mod tests {
         assert_eq!(s.options[1].file_count, 3);
         assert_eq!(s.options[0].inis, vec!["EllenBlue.ini".to_string()]);
         assert_eq!(s.ignored, vec!["tool/helper.exe".to_string()]);
+        fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// RAR5 archives made with "save identical files as references" store
+    /// duplicates as links to an earlier file (GameBanana mods use this).
+    /// Windows only: on other systems the unrar crate resolves the link
+    /// against the working directory. CI runs this on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn rar_file_references() {
+        let tmp = std::env::temp_dir().join(format!("zmm-test-{}", uuid::Uuid::new_v4()));
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file-reference.rar");
+        extract_recursive(&src, &tmp).unwrap();
+        let a = fs::read(tmp.join("Evelyn/a.dds")).unwrap();
+        assert_eq!(a.len(), 200_000);
+        assert_eq!(fs::read(tmp.join("Evelyn/sub/a_copy.dds")).unwrap(), a);
+        assert_eq!(scan(&tmp).unwrap().options.len(), 1);
         fs::remove_dir_all(&tmp).ok();
     }
 
