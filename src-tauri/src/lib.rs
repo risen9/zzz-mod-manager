@@ -397,6 +397,7 @@ fn report_error(app: &AppHandle, ev: &mut DownloadEvent, e: anyhow::Error) {
 }
 
 /// GameBanana files download directly; the UI already has the metadata.
+/// Returns once the download is queued, not when it finishes.
 #[tauri::command]
 async fn install_from_gamebanana(app: AppHandle, mod_id: i64, file_id: i64, meta: InstallMeta) -> CmdResult<()> {
     let mut ev = DownloadEvent::new("gamebanana", mod_id, file_id, meta.name.clone(), meta.thumbnail_url.clone());
@@ -406,9 +407,13 @@ async fn install_from_gamebanana(app: AppHandle, mod_id: i64, file_id: i64, meta
     let file_name = meta.source.as_ref().map(|s| s.file_name.clone()).unwrap_or_default();
     let file_version = meta.source.as_ref().map(|s| s.file_version.clone()).unwrap_or_default();
     meta.source = Some(ModSource { provider: "gamebanana".into(), mod_id, file_id, file_name, file_version });
-    if let Err(e) = download_and_install(&app, &mut ev, &gamebanana::download_url(file_id), meta).await {
-        report_error(&app, &mut ev, e);
-    }
+    // Return as soon as the download is queued so the UI can say it started;
+    // progress and the result arrive as "download" events.
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = download_and_install(&app, &mut ev, &gamebanana::download_url(file_id), meta).await {
+            report_error(&app, &mut ev, e);
+        }
+    });
     Ok(())
 }
 

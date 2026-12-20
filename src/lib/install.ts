@@ -23,7 +23,7 @@ export async function installFiles(mod: ModDetail, files: ModFile[], opts: { rep
       toast(errText(e), "error");
     }
   }
-  if (queued) toast(queued > 1 ? `Downloading ${queued} files…` : `Downloading ${mod.name}…`, "info");
+  if (queued) toast(`${queued > 1 ? `Downloading ${queued} files of ${mod.name}` : `Downloading ${mod.name}`}… Progress is in Downloads.`, "info");
   return { queued };
 }
 
