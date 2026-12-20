@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AlertTriangle, ArrowUpCircle, ChevronRight, Copy, Download, ExternalLink, FileUp, FolderOpen, Keyboard, Library as LibraryIcon, Link2, MoreVertical, Pencil, Plus, PowerOff, RefreshCw, Share2, Trash2 } from "lucide-react";
+import { AlertTriangle, Archive, ArrowUpCircle, Check, ChevronRight, Layers, Copy, Download, ExternalLink, FileUp, FolderOpen, Keyboard, Library as LibraryIcon, Link2, MoreVertical, Pencil, Plus, PowerOff, RefreshCw, Share2, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import type React from "react";
 import { useMemo, useState } from "react";
@@ -26,6 +26,11 @@ type View = "all" | "enabled" | "disabled";
 const sameMod = (a: InstalledMod, b: InstalledMod) =>
   !!a.source?.modId && a.source.provider === b.source?.provider && a.source.modId === b.source.modId;
 
+/** Mods that add to an agent rather than replace their look: one-skin-per-agent
+ * mode leaves these on next to the agent's outfit. */
+const ADDON = /physics|jiggle|censor|body|fix|effect|glow|shader|hair ?physics|animation|voice|weapon|w-?engine|bangboo|ui\b|hud|icon/i;
+const isAddon = (m: InstalledMod) => m.allowBoth || ADDON.test(m.name) || ADDON.test(m.folder);
+
 /** Name of one component: the file's name on the mod page. */
 const componentLabel = (m: InstalledMod) => m.source?.fileName || m.name;
 
@@ -44,6 +49,24 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
   const [agentFilter, setAgentFilter] = useState("");
   const [share, setShare] = useState<null | { code: string; skipped: number }>(null);
   const [importing, setImporting] = useState<null | { code: string; busy: boolean }>(null);
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+  // Recheck libraries whenever the set of enabled mods changes.
+  const enabledKey = (view?.library.mods ?? []).filter((m) => m.enabled).map((m) => m.diskName).join("|");
+  const patch = useQuery({ queryKey: ["gamePatch"], queryFn: api.gamePatchStatus, enabled: !!view, staleTime: 0 });
+  const maybeBroken = new Set(patch.data?.maybeBroken ?? []);
+  const patchOk = (ids: string[]) =>
+    api
+      .patchModsOk(ids)
+      .then(() => qc.invalidateQueries({ queryKey: ["gamePatch"] }))
+      .catch((e) => toast(errText(e), "error"));
+  const backupNow = async () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const dest = await saveDialog({ title: "Save a backup of ZZMI\\Mods", defaultPath: `zzz-mods-backup-${stamp}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
+    if (!dest) return;
+    run("backup", async () => toast(`Backed up ${await api.backupMods(dest)} files from Mods`, "ok"));
+  };
+  const libIssues = useQuery({ queryKey: ["libIssues", enabledKey], queryFn: api.libraryIssues, enabled: !!view, staleTime: 60_000 });
+  const onePerAgent = settings.data?.onePerAgent !== false;
   const [profileDialog, setProfileDialog] = useState<null | { mode: "new" | "rename"; name: string; copy: boolean }>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["library"] });
 
@@ -85,6 +108,19 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
   // Enabling a mod that replaces the same textures as an enabled one usually
   // means only one shows (or they glitch), so offer to swap.
   const toggle = async (m: InstalledMod, on: boolean) => {
+    // One skin per agent: turning on an outfit turns off the agent's other outfits.
+    const agent = agentById.get(m.id);
+    if (on && onePerAgent && agent && !isAddon(m)) {
+      const others = (lib?.mods ?? []).filter((o) => o.enabled && o.id !== m.id && !sameMod(o, m) && agentById.get(o.id) === agent && !isAddon(o));
+      if (others.length) {
+        run(m.id, async () => {
+          for (const o of others) await api.setModEnabled(o.id, false);
+          await api.setModEnabled(m.id, true);
+          toast(`Turned off ${others.map((o) => o.name).join(", ")} (one skin per ${agent.split(" ")[0]}). To keep both, use "Allow with other skins" in the mod's menu.`, "info");
+        });
+        return;
+      }
+    }
     if (on) {
       try {
         const ids = await api.modClashes(m.id);
@@ -221,6 +257,11 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
                   <span className={clsx("truncate text-sm", !child && "font-medium")}>{child ? componentLabel(m) : m.name}</span>
                   {!child && agentById.get(m.id) && <Badge tone="accent">{agentById.get(m.id)}</Badge>}
                   {!child && (m.source ? <Badge>GameBanana</Badge> : <Badge>Local</Badge>)}
+                  {maybeBroken.has(m.id) && (
+                    <button onClick={() => patchOk([m.id])} title="Installed before the last game update. Click once you've checked it works.">
+                      <Badge tone="warn">Check after update ✓</Badge>
+                    </button>
+                  )}
 
                 </div>
                 <div className="truncate text-xs text-muted">
@@ -249,6 +290,14 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
                       <MenuItem icon={<FolderOpen size={14} />} onClick={() => api.openModFolder(m.id).catch((e) => toast(errText(e), "error"))}>
                         Open mod folder
                       </MenuItem>
+                      {agentById.get(m.id) && (
+                        <MenuItem
+                          icon={m.allowBoth ? <Check size={14} /> : <Layers size={14} />}
+                          onClick={() => run(m.id, () => api.setAllowBoth(m.id, !m.allowBoth))}
+                        >
+                          {m.allowBoth ? "Allowed with other skins" : "Allow with other skins"}
+                        </MenuItem>
+                      )}
                       <MenuItem icon={<Pencil size={14} />} onClick={() => setRenaming({ mod: m, name: m.name })}>
                         Rename
                       </MenuItem>
@@ -411,6 +460,70 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
                   ))}
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {lib && patch.data?.patch && maybeBroken.size > 0 && (
+          <div className="rounded-lg border border-accent/40 bg-accent/5 p-3 text-sm">
+            <div className="flex items-center gap-2 font-medium text-accent">
+              <AlertTriangle size={15} /> The game updated to {patch.data.patch.to.replace(/^build .*/, "a new version")}
+            </div>
+            <div className="mt-1 text-xs text-muted">
+              {maybeBroken.size} mod{maybeBroken.size > 1 ? "s were" : " was"} installed before the update and may be broken (missing textures, wrong colors, or not showing). They're marked "Check after update" below. Safest order: back up Mods, check for updates on GameBanana, then try the rest in game and mark the ones that work.
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button onClick={backupNow} disabled={busy === "backup"}>
+                <Archive size={14} /> 1. Back up Mods
+              </Button>
+              <Button onClick={checkUpdates} disabled={checking}>
+                <RefreshCw size={14} className={checking ? "animate-spin" : ""} /> 2. Check for updates
+              </Button>
+              {settings.data?.fixerPath ? (
+                <Button onClick={() => api.openFixer().catch((e) => toast(errText(e), "error"))} title="Opens the ZZZ Mod Fixer you picked in Settings. Run it only on mods that are broken, once each.">
+                  3. Open ZZZ Mod Fixer
+                </Button>
+              ) : (
+                <Button onClick={() => openUrl("https://gamebanana.com/tools/23064")} title="Fixes mods broken by a game update. Set its .exe in Settings to open it from here.">
+                  <ExternalLink size={14} /> 3. Get ZZZ Mod Fixer
+                </Button>
+              )}
+              <Button variant="ghost" onClick={() => patchOk([])}>
+                <Check size={14} /> All my mods work
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {lib && (libIssues.data ?? []).length > 0 && (
+          <div className="rounded-lg border border-accent/40 bg-accent/5 p-3 text-sm">
+            <div className="flex items-center gap-2 font-medium text-accent">
+              <AlertTriangle size={15} /> Shared mod libraries
+            </div>
+            <div className="mt-1 text-xs text-muted">Some mods call into a library mod (like RabbitFX). Without it they look broken; with two copies 3DMigoto shows errors.</div>
+            <div className="mt-2 space-y-1.5">
+              {libIssues.data!.map((i) => {
+                const names = i.mods.map((id) => lib.mods.find((m) => m.id === id)?.name ?? id);
+                const url = i.gamebananaId ? `https://gamebanana.com/mods/${i.gamebananaId}` : `https://gamebanana.com/search?_sSearchString=${encodeURIComponent(i.name)}&_idGameRow=19567`;
+                return (
+                  <div key={i.kind + i.namespace} className="flex flex-wrap items-center gap-2 text-xs">
+                    {i.kind === "missing" ? (
+                      <span>
+                        <span className="font-medium text-fg">{i.name}</span> isn't installed or is turned off, but {names.join(", ")} {names.length > 1 ? "need" : "needs"} it.
+                      </span>
+                    ) : (
+                      <span>
+                        <span className="font-medium text-fg">{i.name}</span> is loaded twice, by {names.join(" and ")}. Turn one off.
+                      </span>
+                    )}
+                    {i.kind === "missing" && (
+                      <button className="rounded-md border border-line bg-panel-2 px-2 py-1 text-muted hover:text-fg" onClick={() => openUrl(url)}>
+                        Find on GameBanana
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

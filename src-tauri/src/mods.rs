@@ -76,6 +76,10 @@ pub struct InstalledMod {
     /// Files it puts in ZZMI\ShaderFixes while enabled (0 for most mods).
     #[serde(default)]
     pub shader_fixes: usize,
+    /// One-skin-per-agent mode leaves this mod on next to the agent's other
+    /// mods (e.g. a physics or body mod rather than an outfit).
+    #[serde(default)]
+    pub allow_both: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -98,6 +102,26 @@ pub struct Library {
     /// File names in ZZMI\ShaderFixes that this app copied there -> mod id.
     #[serde(default)]
     pub shader_owned: BTreeMap<String, String>,
+    /// Game version last seen, and the last game patch the app noticed.
+    #[serde(default)]
+    pub game_version: String,
+    #[serde(default)]
+    pub patch: Option<GamePatch>,
+}
+
+/// A game update the app noticed. Mods installed before it may be broken
+/// until they're updated, fixed, or the user says they're fine.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GamePatch {
+    pub from: String,
+    pub to: String,
+    pub at: DateTime<Utc>,
+    /// Mods the user checked and marked as working.
+    #[serde(default)]
+    pub ok: Vec<String>,
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
 impl Default for Library {
@@ -108,6 +132,8 @@ impl Default for Library {
             active_profile: "default".into(),
             vanilla_mode: false,
             shader_owned: BTreeMap::new(),
+            game_version: String::new(),
+            patch: None,
         }
     }
 }
@@ -319,6 +345,7 @@ impl Store {
                     inis: vec![],
                     preview: None,
                     shader_fixes: 0,
+                    allow_both: false,
                 },
             };
             m.folder = base;
@@ -445,6 +472,7 @@ impl Store {
             inis,
             preview,
             shader_fixes: shader_sources(&target).len(),
+            allow_both: false,
         };
         if enable && !self.lib.vanilla_mode {
             let active = self.lib.active_profile.clone();
@@ -512,6 +540,44 @@ impl Store {
             p.enabled.retain(|x| x != id);
         }
         self.sync_shader_fixes(z);
+        self.save()
+    }
+
+    /// Record the game version; a change from the last one starts a patch.
+    pub fn note_game_version(&mut self, version: &str) -> Result<()> {
+        if version.is_empty() || self.lib.game_version == version {
+            return Ok(());
+        }
+        if !self.lib.game_version.is_empty() {
+            self.lib.patch = Some(GamePatch { from: self.lib.game_version.clone(), to: version.to_string(), at: Utc::now(), ok: vec![], dismissed: false });
+        }
+        self.lib.game_version = version.to_string();
+        self.save()
+    }
+
+    /// Mods installed before the last game patch that nobody marked as fine.
+    pub fn maybe_broken(&self) -> Vec<String> {
+        let Some(p) = &self.lib.patch else { return vec![] };
+        if p.dismissed {
+            return vec![];
+        }
+        self.lib.mods.iter().filter(|m| m.installed_at < p.at && !p.ok.contains(&m.id)).map(|m| m.id.clone()).collect()
+    }
+
+    /// Mark mods as working after the patch (all of them when `ids` is empty).
+    pub fn patch_ok(&mut self, ids: &[String]) -> Result<()> {
+        let Some(p) = self.lib.patch.as_mut() else { return Ok(()) };
+        if ids.is_empty() {
+            p.dismissed = true;
+        } else {
+            p.ok.extend(ids.iter().cloned());
+        }
+        self.save()
+    }
+
+    pub fn set_allow_both(&mut self, id: &str, allow: bool) -> Result<()> {
+        let idx = self.find(id)?;
+        self.lib.mods[idx].allow_both = allow;
         self.save()
     }
 
@@ -792,7 +858,7 @@ fn loadable_inis(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Read a text file that may be UTF-8 (with BOM), UTF-16 or Latin-1.
-fn read_text(p: &Path) -> String {
+pub fn read_text(p: &Path) -> String {
     let Ok(bytes) = fs::read(p) else { return String::new() };
     if bytes.starts_with(&[0xFF, 0xFE]) {
         let u: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
@@ -1219,6 +1285,25 @@ mod tests {
         assert!(e.contains("aa-ps_replace.bin"), "{e}");
         assert_eq!(fs::read_to_string(sf.join("aa-ps_replace.bin")).unwrap(), "OTHER");
         assert_eq!(s.lib.shader_owned.len(), 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn game_patch_flags_older_mods() {
+        let (root, z) = fake_zzmi();
+        fs::create_dir_all(z.mods().join("Old")).unwrap();
+        fs::write(z.mods().join("Old/a.ini"), "x").unwrap();
+        let mut s = Store::load(root.join("library.json"));
+        s.reconcile(&z).unwrap();
+        s.note_game_version("2.3.0").unwrap();
+        assert!(s.lib.patch.is_none() && s.maybe_broken().is_empty());
+        s.lib.mods[0].installed_at = Utc::now() - chrono::Duration::days(3);
+        s.note_game_version("2.4.0").unwrap();
+        let old = s.lib.mods[0].id.clone();
+        assert_eq!(s.maybe_broken(), vec![old.clone()]);
+        assert_eq!(s.lib.patch.as_ref().unwrap().from, "2.3.0");
+        s.patch_ok(&[old]).unwrap();
+        assert!(s.maybe_broken().is_empty());
         fs::remove_dir_all(root).ok();
     }
 

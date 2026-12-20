@@ -1,7 +1,10 @@
 mod archive;
+mod game;
 mod gamebanana;
+mod libs;
 mod mods;
 mod overlay;
+mod reload;
 mod zzmi;
 
 use futures_util::StreamExt;
@@ -45,6 +48,18 @@ pub struct Settings {
     /// Panel opacity 0.3..1; 0 = default.
     #[serde(default)]
     pub overlay_opacity: f64,
+    /// Zenless Zone Zero's folder; empty = ask the XXMI Launcher.
+    #[serde(default)]
+    pub game_folder: Option<String>,
+    /// ZZZ Mod Fixer's exe, opened from the game-update steps.
+    #[serde(default)]
+    pub fixer_path: Option<String>,
+    /// Press F10 in the game after mods change (opt-in).
+    #[serde(default)]
+    pub auto_reload: bool,
+    /// Turning on a skin turns off the same agent's other skins.
+    #[serde(default = "yes")]
+    pub one_per_agent: bool,
 }
 
 impl Settings {
@@ -203,9 +218,24 @@ macro_rules! with_store {
     }};
 }
 
+/// After a change to which mods are on: reload them in game if the user wants.
+fn changed(state: &AppState) {
+    if state.settings.lock().unwrap().auto_reload {
+        reload::schedule();
+    }
+}
+
 #[tauri::command]
 fn set_mod_enabled(state: State<AppState>, id: String, enabled: bool) -> CmdResult<()> {
-    with_store!(state, |st, z| st.set_enabled(&z, &id, enabled))
+    let r = with_store!(state, |st, z| st.set_enabled(&z, &id, enabled));
+    changed(&state);
+    r
+}
+
+/// Press F10 in the game now (Settings button). False when the game isn't running.
+#[tauri::command]
+async fn reload_game() -> CmdResult<bool> {
+    tauri::async_runtime::spawn_blocking(reload::reload_now).await.map_err(err)?
 }
 
 /// Enabled mods that replace the same things as `id`.
@@ -216,7 +246,77 @@ fn mod_clashes(state: State<AppState>, id: String) -> CmdResult<Vec<String>> {
 
 #[tauri::command]
 fn uninstall_mod(state: State<AppState>, id: String) -> CmdResult<()> {
-    with_store!(state, |st, z| st.uninstall(&z, &id))
+    let r = with_store!(state, |st, z| st.uninstall(&z, &id));
+    changed(&state);
+    r
+}
+
+/// Shared libraries (RabbitFX, ORFix...) that enabled mods need but nothing
+/// loads, or that are loaded twice.
+#[tauri::command]
+async fn library_issues(state: State<'_, AppState>) -> CmdResult<Vec<libs::LibIssue>> {
+    let z = state.zzmi()?;
+    let mods: Vec<(String, PathBuf)> = {
+        let st = state.store.lock().unwrap();
+        st.lib.mods.iter().filter(|m| m.enabled).map(|m| (m.id.clone(), st.dir_of(&z, m))).collect()
+    };
+    tauri::async_runtime::spawn_blocking(move || libs::check(&libs::core_inis(&z.root), &mods, mods::read_text))
+        .await
+        .map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchStatus {
+    game_folder: Option<String>,
+    version: Option<String>,
+    patch: Option<mods::GamePatch>,
+    /// Mods installed before the patch and not marked as working.
+    maybe_broken: Vec<String>,
+}
+
+/// Look at the game's version, note a patch when it changed, and list the
+/// mods that may need fixing.
+#[tauri::command]
+fn game_patch_status(state: State<AppState>) -> CmdResult<PatchStatus> {
+    let z = state.zzmi()?;
+    let setting = state.settings.lock().unwrap().game_folder.clone();
+    let folder = game::find_folder(setting.as_deref(), &z.root);
+    let version = folder.as_deref().and_then(game::version);
+    let mut st = state.store.lock().unwrap();
+    if let Some(v) = &version {
+        st.note_game_version(v).map_err(err)?;
+    }
+    Ok(PatchStatus {
+        game_folder: folder.map(|p| p.to_string_lossy().to_string()),
+        version,
+        patch: st.lib.patch.clone(),
+        maybe_broken: st.maybe_broken(),
+    })
+}
+
+/// Start ZZZ Mod Fixer (the exe picked in Settings) in the Mods folder.
+#[tauri::command]
+fn open_fixer(state: State<AppState>) -> CmdResult<()> {
+    let z = state.zzmi()?;
+    let exe = state.settings.lock().unwrap().fixer_path.clone().filter(|p| !p.is_empty()).ok_or("Pick ZZZ Mod Fixer's .exe in Settings first.")?;
+    let exe = PathBuf::from(exe);
+    if !exe.is_file() {
+        return Err(format!("{} isn't there anymore. Pick ZZZ Mod Fixer again in Settings.", exe.display()));
+    }
+    std::process::Command::new(&exe).current_dir(z.mods()).spawn().map_err(|e| format!("Couldn't start ZZZ Mod Fixer: {e}"))?;
+    Ok(())
+}
+
+/// Mark mods as working after a game patch (all, when `ids` is empty).
+#[tauri::command]
+fn patch_mods_ok(state: State<AppState>, ids: Vec<String>) -> CmdResult<()> {
+    state.store.lock().unwrap().patch_ok(&ids).map_err(err)
+}
+
+#[tauri::command]
+fn set_allow_both(state: State<AppState>, id: String, allow: bool) -> CmdResult<()> {
+    state.store.lock().unwrap().set_allow_both(&id, allow).map_err(err)
 }
 
 #[tauri::command]
@@ -277,7 +377,9 @@ fn clear_download_cache(state: State<AppState>) -> u64 {
 
 #[tauri::command]
 fn apply_profile(state: State<AppState>, id: String) -> CmdResult<()> {
-    with_store!(state, |st, z| st.apply_profile(&z, &id))
+    let r = with_store!(state, |st, z| st.apply_profile(&z, &id));
+    changed(&state);
+    r
 }
 
 #[tauri::command]
@@ -343,7 +445,9 @@ async fn stage_local(state: State<'_, AppState>, path: String) -> CmdResult<Stag
 fn finalize_install(state: State<AppState>, staging_id: String, choices: Vec<usize>, meta: InstallMeta) -> CmdResult<InstalledMod> {
     let enable = state.settings.lock().unwrap().auto_enable;
     let staging = state.staging();
-    with_store!(state, |st, z| st.finalize(&z, &staging, &staging_id, &choices, meta, enable))
+    let r = with_store!(state, |st, z| st.finalize(&z, &staging, &staging_id, &choices, meta, enable));
+    changed(&state);
+    r
 }
 
 #[tauri::command]
@@ -483,6 +587,8 @@ async fn download_and_install(app: &AppHandle, ev: &mut DownloadEvent, url: &str
         let enable = state.settings.lock().unwrap().auto_enable;
         let mut st = state.store.lock().unwrap();
         st.finalize(&z, &state.staging(), &staged.staging_id, &[0], meta, enable)?;
+        drop(st);
+        changed(&state);
         ev.status = "installed".into();
     } else {
         ev.status = "choose".into();
@@ -534,7 +640,7 @@ pub fn run() {
             let settings: Settings = std::fs::read_to_string(data_dir.join("settings.json"))
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or(Settings { auto_enable: true, blur_adult: true, overlay_enabled: true, ..Default::default() });
+                .unwrap_or(Settings { auto_enable: true, blur_adult: true, overlay_enabled: true, one_per_agent: true, ..Default::default() });
             if let Err(e) = apply_hotkey(app.handle(), &settings) {
                 log::warn!("{e}");
             }
@@ -554,6 +660,12 @@ pub fn run() {
             mod_clashes,
             uninstall_mod,
             rename_mod,
+            set_allow_both,
+            library_issues,
+            reload_game,
+            game_patch_status,
+            patch_mods_ok,
+            open_fixer,
             mod_help,
             open_mod_folder,
             backup_mods,

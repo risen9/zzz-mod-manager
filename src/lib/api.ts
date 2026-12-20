@@ -11,6 +11,10 @@ export interface Settings {
   overlayHotkey: string;
   overlaySide: string;
   overlayOpacity: number;
+  onePerAgent: boolean;
+  autoReload: boolean;
+  gameFolder?: string | null;
+  fixerPath?: string | null;
 }
 
 export interface ModKeys {
@@ -18,6 +22,29 @@ export interface ModKeys {
   name: string;
   category: string;
   keys: KeyBind[];
+}
+
+export interface LibIssue {
+  kind: "missing" | "duplicate";
+  namespace: string;
+  name: string;
+  gamebananaId?: number | null;
+  mods: string[];
+}
+
+export interface GamePatch {
+  from: string;
+  to: string;
+  at: string;
+  ok: string[];
+  dismissed: boolean;
+}
+
+export interface PatchStatus {
+  gameFolder?: string | null;
+  version?: string | null;
+  patch?: GamePatch | null;
+  maybeBroken: string[];
 }
 
 export interface OverlayData {
@@ -70,6 +97,8 @@ export interface InstalledMod {
   preview?: string | null;
   /** Files it puts in ZZMI\ShaderFixes while enabled. */
   shaderFixes: number;
+  /** Stays on next to the agent's other mods in one-skin-per-agent mode. */
+  allowBoth: boolean;
 }
 
 export interface Profile {
@@ -163,6 +192,12 @@ export const api = {
   setModEnabled: (id: string, enabled: boolean) => invoke<void>("set_mod_enabled", { id, enabled }),
   modClashes: (id: string) => invoke<string[]>("mod_clashes", { id }),
   uninstallMod: (id: string) => invoke<void>("uninstall_mod", { id }),
+  reloadGame: () => invoke<boolean>("reload_game"),
+  gamePatchStatus: () => invoke<PatchStatus>("game_patch_status"),
+  openFixer: () => invoke<void>("open_fixer"),
+  patchModsOk: (ids: string[]) => invoke<void>("patch_mods_ok", { ids }),
+  libraryIssues: () => invoke<LibIssue[]>("library_issues"),
+  setAllowBoth: (id: string, allow: boolean) => invoke<void>("set_allow_both", { id, allow }),
   renameMod: (id: string, name: string) => invoke<void>("rename_mod", { id, name }),
   overlayData: () => invoke<OverlayData>("overlay_data"),
   toggleOverlay: () => invoke<void>("toggle_overlay"),
