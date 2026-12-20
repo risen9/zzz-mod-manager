@@ -2,12 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import clsx from "clsx";
-import { Archive, ArchiveRestore, Check, Search, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Keyboard, Search, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, PageHeader, Toggle } from "../components/ui";
 import type { Settings } from "../lib/api";
 import { api, formatBytes } from "../lib/api";
+import { hotkeyFromEvent, prettyHotkey } from "../lib/keys";
 import { ACCENTS, usePrefs } from "../lib/prefs";
 import { errText, useUi } from "../lib/store";
 
@@ -17,6 +18,43 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <div className="border-b border-line px-4 py-3 text-sm font-semibold">{title}</div>
       <div className="space-y-4 p-4">{children}</div>
     </section>
+  );
+}
+
+const DEFAULT_HOTKEY = "Ctrl+Shift+KeyH";
+
+/** Click, then press the new key combination. Esc cancels. */
+function HotkeyPicker({ value, onChange }: { value: string; onChange: (hk: string) => void }) {
+  const [recording, setRecording] = useState(false);
+  const [hint, setHint] = useState("");
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === "Escape") {
+        setRecording(false);
+        setHint("");
+        return;
+      }
+      const r = hotkeyFromEvent(e);
+      if (r.error) setHint(r.error);
+      if (r.hotkey) {
+        setRecording(false);
+        setHint("");
+        onChange(r.hotkey);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recording, onChange]);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button onClick={() => setRecording((r) => !r)} className={recording ? "border-accent" : undefined}>
+        <Keyboard size={14} /> {recording ? "Press a key combination…" : prettyHotkey(value || DEFAULT_HOTKEY)}
+      </Button>
+      {hint && <div className="max-w-72 text-right text-xs text-accent">{hint}</div>}
+    </div>
   );
 }
 
@@ -110,6 +148,58 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
             </div>
             <Toggle checked={!!settings?.autoEnable} onChange={(v) => save({ autoEnable: v })} />
           </label>
+        </Section>
+
+        <Section title="In-game overlay">
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Hotkey overlay</div>
+              <div className="text-xs text-muted">
+                Press the overlay key in game to see the hotkeys of every enabled mod on top of the game. Keep this app open (minimized is fine) while you play.
+                If it doesn't show over the game, set the game's display mode to windowed or borderless.
+              </div>
+            </div>
+            <Toggle checked={settings?.overlayEnabled !== false} onChange={(v) => save({ overlayEnabled: v })} />
+          </label>
+          <div className={clsx("flex items-center justify-between gap-4", settings?.overlayEnabled === false && "opacity-50")}>
+            <div>
+              <div className="text-sm">Show and hide with</div>
+              <div className="text-xs text-muted">Works anywhere while the app runs. Pick keys your mods and the game don't use.</div>
+            </div>
+            <HotkeyPicker value={settings?.overlayHotkey ?? ""} onChange={(hk) => save({ overlayHotkey: hk })} />
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-sm">Screen side</div>
+            <div className="flex overflow-hidden rounded-md border border-line">
+              {(["left", "right"] as const).map((side) => (
+                <button
+                  key={side}
+                  onClick={() => save({ overlaySide: side })}
+                  className={clsx("px-3 py-1.5 text-sm capitalize", (settings?.overlaySide === "left" ? "left" : "right") === side ? "bg-accent text-accent-fg" : "text-muted hover:text-fg")}
+                >
+                  {side}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-sm">Background opacity</div>
+            <input
+              type="range"
+              min={30}
+              max={100}
+              step={5}
+              className="w-48 accent-[var(--color-accent)]"
+              value={Math.round((settings?.overlayOpacity || 0.85) * 100)}
+              onChange={(e) => save({ overlayOpacity: Number(e.target.value) / 100 })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-xs text-muted">Opens the overlay on this screen. Press the button or the overlay key again to close it.</div>
+            <Button disabled={settings?.overlayEnabled === false} onClick={() => api.toggleOverlay().catch((e) => toast(errText(e), "error"))}>
+              Preview overlay
+            </Button>
+          </div>
         </Section>
 
         <Section title="Store">

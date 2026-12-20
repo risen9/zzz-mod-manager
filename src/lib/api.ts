@@ -6,6 +6,25 @@ export interface Settings {
   showAdult: boolean;
   blurAdult: boolean;
   autoEnable: boolean;
+  overlayEnabled: boolean;
+  /** e.g. "Ctrl+Shift+KeyH"; empty means the default. */
+  overlayHotkey: string;
+  overlaySide: string;
+  overlayOpacity: number;
+}
+
+export interface ModKeys {
+  id: string;
+  name: string;
+  category: string;
+  keys: KeyBind[];
+}
+
+export interface OverlayData {
+  mods: ModKeys[];
+  hotkey: string;
+  side: "left" | "right";
+  opacity: number;
 }
 
 export interface ZzmiStatus {
@@ -142,6 +161,8 @@ export const api = {
   modClashes: (id: string) => invoke<string[]>("mod_clashes", { id }),
   uninstallMod: (id: string) => invoke<void>("uninstall_mod", { id }),
   renameMod: (id: string, name: string) => invoke<void>("rename_mod", { id, name }),
+  overlayData: () => invoke<OverlayData>("overlay_data"),
+  toggleOverlay: () => invoke<void>("toggle_overlay"),
   modHelp: (id: string) => invoke<ModHelp>("mod_help", { id }),
   openModFolder: (id: string) => invoke<void>("open_mod_folder", { id }),
   backupMods: (dest: string) => invoke<number>("backup_mods", { dest }),
