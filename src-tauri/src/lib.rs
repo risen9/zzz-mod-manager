@@ -1,6 +1,7 @@
 mod archive;
 mod gamebanana;
 mod mods;
+mod overlay;
 mod zzmi;
 
 use futures_util::StreamExt;
@@ -32,6 +33,38 @@ pub struct Settings {
     /// Enable mods right after install.
     #[serde(default = "yes")]
     pub auto_enable: bool,
+    /// In-game hotkey overlay, shown and hidden with a global hotkey.
+    #[serde(default = "yes")]
+    pub overlay_enabled: bool,
+    /// e.g. "Ctrl+Shift+KeyH" (KeyboardEvent.code names). Empty = default.
+    #[serde(default)]
+    pub overlay_hotkey: String,
+    /// "left" or "right" (default).
+    #[serde(default)]
+    pub overlay_side: String,
+    /// Panel opacity 0.3..1; 0 = default.
+    #[serde(default)]
+    pub overlay_opacity: f64,
+}
+
+impl Settings {
+    fn hotkey(&self) -> String {
+        let h = self.overlay_hotkey.trim();
+        if h.is_empty() { overlay::DEFAULT_HOTKEY.to_string() } else { h.to_string() }
+    }
+}
+
+/// (Re)register the overlay's global hotkey for these settings.
+fn apply_hotkey(app: &AppHandle, s: &Settings) -> CmdResult<()> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    gs.unregister_all().ok();
+    if !s.overlay_enabled {
+        overlay::hide(app);
+        return Ok(());
+    }
+    let hk = s.hotkey();
+    gs.register(hk.as_str()).map_err(|e| format!("Couldn't use {hk} for the overlay ({e}). Another app may already use it; pick another key."))
 }
 fn yes() -> bool {
     true
@@ -72,8 +105,14 @@ fn get_settings(state: State<AppState>) -> Settings {
 }
 
 #[tauri::command]
-fn update_settings(state: State<AppState>, settings: Settings) -> CmdResult<Settings> {
+fn update_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> CmdResult<Settings> {
     let mut s = state.settings.lock().unwrap();
+    if (s.overlay_enabled, s.hotkey()) != (settings.overlay_enabled, settings.hotkey())
+        && let Err(e) = apply_hotkey(&app, &settings)
+    {
+        apply_hotkey(&app, &s).ok();
+        return Err(e);
+    }
     *s = settings;
     state.save_settings(&s)?;
     Ok(s.clone())
@@ -254,6 +293,40 @@ fn delete_profile(state: State<AppState>, id: String) -> CmdResult<()> {
     state.store.lock().unwrap().delete_profile(&id).map_err(err)
 }
 
+// ---------------- in-game overlay ----------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayData {
+    mods: Vec<mods::ModKeys>,
+    hotkey: String,
+    side: String,
+    opacity: f64,
+}
+
+/// What the overlay window shows: hotkeys of every enabled mod.
+#[tauri::command]
+fn overlay_data(state: State<AppState>) -> CmdResult<OverlayData> {
+    let s = state.settings.lock().unwrap().clone();
+    let z = state.zzmi()?;
+    let mut st = state.store.lock().unwrap();
+    st.reconcile(&z).map_err(err)?;
+    Ok(OverlayData {
+        mods: st.overlay_keys(&z),
+        hotkey: s.hotkey(),
+        side: if s.overlay_side == "left" { "left".into() } else { "right".into() },
+        opacity: if s.overlay_opacity > 0.0 { s.overlay_opacity.clamp(0.3, 1.0) } else { 0.85 },
+    })
+}
+
+/// Show or hide the overlay from the app (Settings has a preview button).
+/// Async so the window is built off the IPC thread.
+#[tauri::command]
+async fn toggle_overlay(app: AppHandle) -> CmdResult<()> {
+    let a = app.clone();
+    app.run_on_main_thread(move || overlay::toggle(&a)).map_err(err)
+}
+
 // ---------------- installing ----------------
 
 /// Install from a local archive or mod folder the user picked.
@@ -430,13 +503,25 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        overlay::toggle(app);
+                    }
+                })
+                .build(),
+        )
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let settings: Settings = std::fs::read_to_string(data_dir.join("settings.json"))
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or(Settings { auto_enable: true, blur_adult: true, ..Default::default() });
+                .unwrap_or(Settings { auto_enable: true, blur_adult: true, overlay_enabled: true, ..Default::default() });
+            if let Err(e) = apply_hotkey(app.handle(), &settings) {
+                log::warn!("{e}");
+            }
             let store = Store::load(data_dir.join("library.json"));
             app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store) });
             Ok(())
@@ -467,6 +552,8 @@ pub fn run() {
             cancel_install,
             install_from_gamebanana,
             gamebanana_get,
+            overlay_data,
+            toggle_overlay,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZZZ Mod Manager");

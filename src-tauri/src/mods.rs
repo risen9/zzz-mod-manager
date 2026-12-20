@@ -142,6 +142,16 @@ pub struct KeyBind {
     pub vars: Vec<String>,
 }
 
+/// One enabled mod's hotkeys, for the in-game overlay.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModKeys {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub keys: Vec<KeyBind>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteFile {
@@ -628,6 +638,29 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Hotkeys of every enabled mod that has any, sorted by name.
+    pub fn overlay_keys(&self, z: &ZzmiPaths) -> Vec<ModKeys> {
+        let mut out: Vec<ModKeys> = self
+            .lib
+            .mods
+            .iter()
+            .filter(|m| m.enabled)
+            .filter_map(|m| {
+                let dir = self.dir_of(z, m);
+                let mut keys = vec![];
+                for ini in loadable_inis(&dir) {
+                    let rel = ini.strip_prefix(&dir).unwrap_or(&ini).to_string_lossy().replace('\\', "/");
+                    keys.extend(parse_keys(&read_text(&ini), &rel));
+                }
+                (!keys.is_empty()).then(|| ModKeys { id: m.id.clone(), name: m.name.clone(), category: m.category.clone(), keys })
+            })
+            .collect();
+        out.sort_by_key(|m| m.name.to_lowercase());
+        out
+    }
+}
+
 fn is_disabled_name(e: &walkdir::DirEntry) -> bool {
     e.file_name().to_string_lossy().to_lowercase().starts_with("disabled")
 }
@@ -1003,6 +1036,26 @@ mod tests {
         assert_eq!(k[0].vars, vec!["$swapvar = 0,1,2".to_string()]);
         let h = texture_hashes(ini);
         assert_eq!(h, HashSet::from(["abc123".to_string()]));
+    }
+
+    #[test]
+    fn overlay_lists_enabled_mods_with_keys() {
+        let (root, z) = fake_zzmi();
+        let key = "[KeySwap]\nkey = VK_UP\ntype = cycle\n$swap = 0,1\n";
+        for (dir, ini) in [("Zed", key), ("Alpha", key), ("NoKeys", "[TextureOverrideA]\nhash = 1\n"), ("DISABLED_Off", key)] {
+            fs::create_dir_all(z.mods().join(dir)).unwrap();
+            fs::write(z.mods().join(dir).join("m.ini"), ini).unwrap();
+        }
+        // Keys inside a DISABLED sub-folder of an enabled mod don't load either.
+        fs::create_dir_all(z.mods().join("Zed/DISABLED_alt")).unwrap();
+        fs::write(z.mods().join("Zed/DISABLED_alt/x.ini"), key).unwrap();
+        let mut s = Store::load(root.join("library.json"));
+        s.reconcile(&z).unwrap();
+        let o = s.overlay_keys(&z);
+        assert_eq!(o.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Alpha", "Zed"]);
+        assert_eq!(o[1].keys.len(), 1);
+        assert_eq!(o[1].keys[0].key, "VK_UP");
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

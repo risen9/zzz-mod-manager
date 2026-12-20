@@ -4,46 +4,12 @@ import clsx from "clsx";
 import { FileText, Globe, Keyboard } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
-import type { InstalledMod, KeyBind } from "../lib/api";
+import type { InstalledMod } from "../lib/api";
 import { api } from "../lib/api";
+import { describe, kindLabel, prettyKey } from "../lib/keys";
 import { providers } from "../lib/sources";
 import { errText } from "../lib/store";
 import { Button, Modal, Spinner } from "./ui";
-
-/** "no_ctrl no_shift alt VK_9" -> "Alt + 9" */
-function prettyKey(raw: string): string {
-  return raw
-    .split(/\s+or\s+/)
-    .map((combo) =>
-      combo
-        .split(/\s+/)
-        .filter((t) => t && !/^no_/i.test(t))
-        .map((t) => {
-          const k = t.replace(/^VK_/i, "");
-          const lower = k.toLowerCase();
-          const names: Record<string, string> = { ctrl: "Ctrl", shift: "Shift", alt: "Alt", up: "↑", down: "↓", left: "←", right: "→", oem_2: "/", divide: "Num /", multiply: "Num *", subtract: "Num -", add: "Num +" };
-          if (names[lower]) return names[lower];
-          if (/^numpad\d$/i.test(k)) return `Num ${k.slice(-1)}`;
-          return k.length === 1 ? k.toUpperCase() : k.replace(/_/g, " ");
-        })
-        .join(" + "),
-    )
-    .filter(Boolean)
-    .join("  or  ");
-}
-
-const kindLabel: Record<string, string> = { cycle: "cycles", toggle: "toggles", hold: "hold", activate: "press" };
-
-/** What a key does, best guess: the author's comment, else the variable names. */
-function describe(k: KeyBind): string {
-  if (k.comment) return k.comment;
-  const vars = k.vars.map((v) => {
-    const [name, values] = v.split("=").map((x) => x.trim());
-    const n = values?.split(",").length ?? 0;
-    return `${name.replace(/^\$/, "")}${n > 1 ? ` (${n} states)` : ""}`;
-  });
-  return vars.join(", ") || k.section.replace(/^Key/i, "");
-}
 
 type Tab = "keys" | "notes" | "page";
 

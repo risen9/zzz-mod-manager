@@ -23,6 +23,7 @@ Browse GameBanana inside the app, install with one click, switch mods on and off
 - **One-click installs, with a choice of files.** Every card has a download button. Mods with several files (colour variants, optional add-ons) let you tick exactly the ones you want. The app unpacks `.zip`, `.7z` and `.rar` files, including archives inside archives and RAR5 archives with file references, finds the mod folder (the one with the `.ini`), and puts it in `ZZMI\Mods`. Archives with several versions of a mod ask which one to install.
 - **Your existing mods, picked up automatically.** Every folder already in `ZZMI\Mods` shows up in My Mods the first time you open the app, and so does any folder you add by hand later. Nothing is moved or renamed until you change it.
 - **Hotkeys for every mod.** The keyboard button on each mod lists its hotkeys, read from the `[Key…]` sections of its `.ini` files: the key, what it cycles or toggles, and the author's notes. Readme files in the mod folder and the GameBanana description are one tab away.
+- **In-game hotkey overlay.** Press **Ctrl + Shift + H** while playing to see the hotkeys of every enabled mod on top of the game, and again to hide it. It never takes focus or clicks from the game. Change the key, side and opacity in Settings.
 - **Enable or disable instantly.** Turning a mod off renames its folder to `DISABLED_<name>`, which ZZMI skips. Nothing is deleted, and it's the same convention XXMI and other ZZZ tools use. Filter My Mods by agent, enabled or disabled, or disable everything at once.
 - **Conflict warnings.** The app compares the texture hashes mods replace. Turning on a mod that changes the same thing as one that's already on asks whether to swap them or keep both, and My Mods lists any clashing pairs.
 - **Drag and drop.** Drop an archive or a mod folder anywhere on the window to install it.
@@ -85,6 +86,9 @@ No. They show up in My Mods by themselves, tagged by agent where the app can tel
 **Where do I find a mod's hotkeys?**
 Press the keyboard button on the mod in **My Mods**. Keys only work while that agent is on screen. If the list is empty, check the **Readme** and **GameBanana page** tabs, since some authors only write them there.
 
+**Can I see the keys while I'm in game?**
+Yes. Keep the app open (minimized is fine) and press **Ctrl + Shift + H** in game. If the overlay doesn't show over the game, switch the game's display mode to windowed or borderless; nothing can draw over exclusive fullscreen except the game itself.
+
 **Two mods for the same agent are on, and only one shows.**
 They replace the same textures, so only one can win. My Mods lists clashing pairs with a button to turn one off, and turning on a clashing mod offers to swap.
 
@@ -117,7 +121,8 @@ src-tauri/src/           Rust backend (Tauri 2)
   archive.rs             zip/7z/rar extraction, finding mod folders
   mods.rs                library, enable/disable, profiles, hotkeys, conflicts (unit-tested)
   gamebanana.rs          API client
-  lib.rs                 commands, downloads
+  overlay.rs             in-game hotkey overlay window
+  lib.rs                 commands, downloads, overlay hotkey
 ```
 
 ### Releasing
