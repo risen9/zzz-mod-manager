@@ -9,6 +9,12 @@ export interface StoreSearch {
   hideInstalled: boolean;
   favOnly: boolean;
   sort: string;
+  /** "" (any date), "added" (uploaded) or "updated". */
+  dateField: "" | "added" | "updated";
+  /** "7", "30", "90" (days) or "custom". */
+  datePreset: string;
+  dateFrom: string; // yyyy-mm-dd, custom range
+  dateTo: string;
   page: number;
   /** Search the page number belongs to; a different search goes back to page 1. */
   pageKey: string;
@@ -24,6 +30,10 @@ export const useStoreSearch = create<StoreSearch & { set: <K extends keyof Store
   hideInstalled: false,
   favOnly: false,
   sort: "",
+  dateField: "",
+  datePreset: "30",
+  dateFrom: "",
+  dateTo: "",
   page: 1,
   pageKey: "",
   scrollTop: 0,

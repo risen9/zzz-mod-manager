@@ -96,6 +96,52 @@ const INDEX_SORT: Record<string, string> = {
   updated: "Generic_LatestModified",
   newest: "Generic_Newest",
 };
+// ---------- date filter ----------
+// GameBanana's API can't filter by date, so a date range is fetched by paging
+// through the matching date sort ("Newest" for uploads, "Recently updated"
+// for updates) until the start of the range, then sorted and paged here.
+const RANGE_PAGE = 50;
+const RANGE_MAX_PAGES = 60; // 3000 mods
+const rangeCache = new Map<string, Promise<{ records: GbRecord[]; truncated: boolean }>>();
+
+const stamp = (r: GbRecord, field: "added" | "updated") => (field === "added" ? r._tsDateAdded : r._tsDateModified || r._tsDateAdded) * 1000;
+
+async function fetchRange(field: "added" | "updated", from: number, to: number, cat: string) {
+  const sort = field === "added" ? "Generic_Newest" : "Generic_LatestModified";
+  const out: GbRecord[] = [];
+  let truncated = false;
+  // A few pages at a time; stop once a page reaches past the start date.
+  for (let start = 1; start <= RANGE_MAX_PAGES; start += 4) {
+    const pages = await Promise.all(
+      [0, 1, 2, 3].map((i) => {
+        const query: Record<string, string | number> = { _nPage: start + i, _nPerpage: RANGE_PAGE, _sSort: sort, "_aFilters[Generic_Game]": GAME_ID };
+        if (cat) query["_aFilters[Generic_Category]"] = cat;
+        return api.gamebananaGet<{ _aRecords: GbRecord[] }>("Mod/Index", query).then((d) => d._aRecords ?? []);
+      }),
+    );
+    let done = false;
+    for (const recs of pages) {
+      for (const r of recs) {
+        const t = stamp(r, field);
+        if (t < from) done = true;
+        else if (t <= to) out.push(r);
+      }
+      if (recs.length < RANGE_PAGE) done = true;
+    }
+    if (done) return { records: out, truncated };
+    if (start + 4 > RANGE_MAX_PAGES) truncated = true;
+  }
+  return { records: out, truncated };
+}
+
+const RANGE_SORT: Record<string, (r: GbRecord) => number> = {
+  likes: (r) => r._nLikeCount ?? 0,
+  downloads: (r) => r._nDownloadCount ?? 0,
+  views: (r) => r._nViewCount ?? 0,
+  updated: (r) => r._tsDateModified || r._tsDateAdded,
+  newest: (r) => r._tsDateAdded,
+};
+
 const SEARCH_ORDER: Record<string, string> = { likes: "popularity", downloads: "popularity", views: "popularity", updated: "udate", newest: "date" };
 
 export const gamebanana: ModProvider = {
@@ -118,7 +164,20 @@ export const gamebanana: ModProvider = {
     let records: GbRecord[];
     let total: number;
     let perPage: number;
-    if (q) {
+    let truncated = false;
+    const range = p.date && (p.date.from || p.date.to) ? { field: p.date.field, from: p.date.from ?? 0, to: p.date.to ?? Number.MAX_SAFE_INTEGER } : null;
+    if (range && !q) {
+      const cat = p.agent || p.category;
+      const key = JSON.stringify([range, cat]);
+      if (!rangeCache.has(key)) rangeCache.set(key, fetchRange(range.field, range.from, range.to, cat).catch((e) => (rangeCache.delete(key), Promise.reject(e))));
+      const got = await rangeCache.get(key)!;
+      truncated = got.truncated;
+      const by = RANGE_SORT[p.sort] ?? RANGE_SORT.likes;
+      const sorted = [...got.records].sort((a, b) => by(b) - by(a));
+      total = sorted.length;
+      perPage = PER_PAGE;
+      records = sorted.slice((p.page - 1) * PER_PAGE, p.page * PER_PAGE);
+    } else if (q) {
       // Text search can't filter by category on the server, so the page is
       // filtered here (pages can come back shorter than 15).
       const d = await api.gamebananaGet<{ _aRecords: GbRecord[]; _aMetadata: { _nRecordCount: number; _nPerpage: number } }>("Util/Search/Results", {
@@ -148,8 +207,10 @@ export const gamebanana: ModProvider = {
       total = d._aMetadata?._nRecordCount ?? records.length;
       perPage = PER_PAGE;
     }
+    // Text search with a date range: filter the page of results.
+    if (range && q) records = records.filter((r) => stamp(r, range.field) >= range.from && stamp(r, range.field) <= range.to);
     const items = records.map(toSummary).filter((m) => p.showAdult || !m.adult);
-    return { items, total, perPage };
+    return { items, total, perPage, truncated };
   },
 
   async details(id: number): Promise<ModDetail> {

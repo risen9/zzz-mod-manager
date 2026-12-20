@@ -93,6 +93,13 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
       refresh();
     });
   const version = useQuery({ queryKey: ["version"], queryFn: getVersion });
+  const patch = useQuery({ queryKey: ["gamePatch"], queryFn: api.gamePatchStatus, retry: false });
+  const pickGame = async () => {
+    const dir = (await openDialog({ directory: true, title: "Select the folder with ZenlessZoneZero.exe" })) as string | null;
+    if (!dir) return;
+    await save({ gameFolder: dir });
+    qc.invalidateQueries({ queryKey: ["gamePatch"] });
+  };
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["settings"] });
     qc.invalidateQueries({ queryKey: ["status"] });
@@ -143,6 +150,32 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
               The folder that holds d3dx.ini and Mods. With the XXMI Launcher it's usually %APPDATA%\XXMI Launcher\ZZMI.
             </div>
           </div>
+          <div>
+            <div className="mb-1 text-sm">Game folder</div>
+            <div className="flex gap-2">
+              <input readOnly value={patch.data?.gameFolder ?? ""} placeholder="Not found" className="flex-1 rounded-md border border-line bg-panel-2 px-3 py-2 text-sm" />
+              <Button onClick={pickGame}>Browse…</Button>
+            </div>
+            <div className="mt-1 text-xs text-muted">
+              The folder with ZenlessZoneZero.exe, normally found through the XXMI Launcher.
+              {patch.data?.version ? ` Game version: ${patch.data.version}.` : ""} The app uses it to notice game updates, which often break mods.
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 text-sm">ZZZ Mod Fixer</div>
+            <div className="flex gap-2">
+              <input readOnly value={settings?.fixerPath ?? ""} placeholder="Not set" className="flex-1 rounded-md border border-line bg-panel-2 px-3 py-2 text-sm" />
+              <Button
+                onClick={async () => {
+                  const exe = (await openDialog({ title: "Select ZZZ Mod Fixer's .exe", filters: [{ name: "Program", extensions: ["exe"] }] })) as string | null;
+                  if (exe) save({ fixerPath: exe });
+                }}
+              >
+                Browse…
+              </Button>
+            </div>
+            <div className="mt-1 text-xs text-muted">After a game update, My Mods can open it in your Mods folder. Get it from GameBanana (tool 23064) or its GitHub page.</div>
+          </div>
           <label className="flex items-center justify-between gap-4">
             <div>
               <div className="text-sm">Enable mods right after installing</div>
@@ -150,6 +183,43 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
             </div>
             <Toggle checked={!!settings?.autoEnable} onChange={(v) => save({ autoEnable: v })} />
           </label>
+        </Section>
+
+        <Section title="Agents">
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">One skin per agent</div>
+              <div className="text-xs text-muted">
+                Turning on an outfit turns off that agent's other outfits. Add-ons such as physics, censor or effect mods stay on. To keep any mod on with others, use "Allow with other skins" in its menu.
+              </div>
+            </div>
+            <Toggle checked={settings?.onePerAgent !== false} onChange={(v) => save({ onePerAgent: v })} />
+          </label>
+        </Section>
+
+        <Section title="Reload in game">
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Reload mods in game automatically</div>
+              <div className="text-xs text-muted">
+                While the game runs, turning mods on or off, switching profiles or installing presses F10 in the game for you. The game comes to the front for a moment to take the key. Off by default, since a few antivirus tools dislike apps that send keys to other programs.
+              </div>
+            </div>
+            <Toggle checked={!!settings?.autoReload} onChange={(v) => save({ autoReload: v })} />
+          </label>
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-xs text-muted">Try it: reloads mods in the running game now.</div>
+            <Button
+              onClick={() =>
+                api
+                  .reloadGame()
+                  .then((ok) => toast(ok ? "Sent F10 to the game" : "The game isn't running", ok ? "ok" : "info"))
+                  .catch((e) => toast(errText(e), "error"))
+              }
+            >
+              Reload now
+            </Button>
+          </div>
         </Section>
 
         <Section title="In-game overlay">

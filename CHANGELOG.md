@@ -6,6 +6,15 @@ becomes the GitHub release notes, the notes in the in-app update prompt, and
 the "What's new" window shown after updating. Write for players, not
 developers: what changed for them, in plain words.
 
+## v0.3.0
+
+### New
+- **One skin per agent.** Turning on an outfit turns off that agent's other outfits, so two skins never fight. Add-ons like physics, censor or effect mods stay on. To keep any mod on next to others, pick "Allow with other skins" in its menu. You can switch this off in Settings.
+- **Missing library warnings.** My Mods tells you when a mod needs a shared library such as RabbitFX that isn't installed or is turned off, or when a library is loaded twice, with a link to find it on GameBanana.
+- **Store date filter.** Show only mods uploaded or updated in the last week, month, 3 months, or a date range you pick. Works with every sort, so you can see the most liked mods of the past month.
+- **After a game update.** The app notices when Zenless Zone Zero updates and marks mods installed before it with "Check after update". My Mods walks you through it: back up Mods, check GameBanana for updated versions, and open ZZZ Mod Fixer if you use it. Click a mod's badge once it works, or "All my mods work".
+- **Reload in game automatically** (Settings, off by default). While the game runs, changing mods presses F10 in the game for you.
+
 ## v0.2.2
 
 ### New

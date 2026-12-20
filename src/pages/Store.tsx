@@ -10,7 +10,7 @@ import type { LibraryView, Settings } from "../lib/api";
 import { formatCount } from "../lib/api";
 import { agentOf } from "../lib/agents";
 import { usePrefs } from "../lib/prefs";
-import type { ModSummary } from "../lib/sources";
+import type { ModSummary, SearchParams } from "../lib/sources";
 import { providers } from "../lib/sources";
 import { useSearchField, useStoreSearch } from "../lib/storeSearch";
 import { errText } from "../lib/store";
@@ -27,6 +27,23 @@ function useDebounced<T>(v: T, ms = 350) {
 
 const sel = "rounded-md border border-line bg-panel px-3 py-2 text-sm outline-none";
 
+const DAY = 86_400_000;
+const startOfDay = (t: number) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+/** The picked date range in ms, stable within a day so results can be cached. */
+function dateRange(field: string, preset: string, from: string, to: string): SearchParams["date"] {
+  if (field !== "added" && field !== "updated") return undefined;
+  if (preset === "custom") {
+    const f = from ? new Date(`${from}T00:00:00`).getTime() : undefined;
+    const t = to ? new Date(`${to}T00:00:00`).getTime() + DAY - 1 : undefined;
+    return f || t ? { field, from: f, to: t } : undefined;
+  }
+  return { field, from: startOfDay(Date.now()) - (Number(preset) || 30) * DAY };
+}
+
 export function StorePage({ settings, library }: { settings?: Settings; library?: LibraryView }) {
   const provider = providers.gamebanana;
   const [query, setQuery] = useSearchField("query");
@@ -37,11 +54,16 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
   const [storedSort, setSort] = useSearchField("sort");
   const sort = provider.sorts.some((x) => x.id === storedSort) ? storedSort : provider.sorts[0].id;
   const [page, setPage] = useSearchField("page");
+  const [dateField, setDateField] = useSearchField("dateField");
+  const [datePreset, setDatePreset] = useSearchField("datePreset");
+  const [dateFrom, setDateFrom] = useSearchField("dateFrom");
+  const [dateTo, setDateTo] = useSearchField("dateTo");
+  const date = dateRange(dateField, datePreset, dateFrom, dateTo);
   const [open, setOpen] = useState<ModSummary | null>(null);
   const [quick, setQuick] = useState<ModSummary | null>(null);
   const q = useDebounced(query);
 
-  const searchKey = JSON.stringify([q, category, agent, sort]);
+  const searchKey = JSON.stringify([q, category, agent, sort, date]);
   useEffect(() => {
     const st = useStoreSearch.getState();
     if (st.pageKey === searchKey) return;
@@ -55,8 +77,8 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
   const cats = useQuery({ queryKey: ["categories"], queryFn: () => provider.categories(), staleTime: 60 * 60_000 });
   const agents = useQuery({ queryKey: ["agents"], queryFn: () => provider.agents(), staleTime: 60 * 60_000 });
   const res = useQuery({
-    queryKey: ["search", q, category, agent, sort, page, settings?.showAdult],
-    queryFn: () => provider.search({ query: q, category, agent, sort, page, showAdult: !!settings?.showAdult }),
+    queryKey: ["search", q, category, agent, sort, page, settings?.showAdult, date],
+    queryFn: () => provider.search({ query: q, category, agent, sort, page, showAdult: !!settings?.showAdult, date }),
     placeholderData: keepPreviousData,
     enabled: !favOnly,
   });
@@ -121,6 +143,26 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
             </option>
           ))}
         </select>
+        <select value={dateField} onChange={(e) => setDateField(e.target.value as "" | "added" | "updated")} className={sel} title="Filter by upload or update date">
+          <option value="">Any date</option>
+          <option value="added">Uploaded in…</option>
+          <option value="updated">Updated in…</option>
+        </select>
+        {dateField && (
+          <select value={datePreset} onChange={(e) => setDatePreset(e.target.value)} className={sel}>
+            <option value="7">the last week</option>
+            <option value="30">the last month</option>
+            <option value="90">the last 3 months</option>
+            <option value="custom">a date range…</option>
+          </select>
+        )}
+        {dateField && datePreset === "custom" && (
+          <span className="flex items-center gap-1 text-sm text-muted">
+            <input type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} className={sel} aria-label="From" />
+            to
+            <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} className={sel} aria-label="To" />
+          </span>
+        )}
         <button
           onClick={() => setFavOnly(!favOnly)}
           title="Show only your favorites"
@@ -144,6 +186,10 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
             <Spinner />
           </div>
         )}
+        {!favOnly && res.data?.truncated && (
+          <div className="mb-3 rounded-md border border-line bg-panel p-2 text-xs text-muted">This date range has more mods than the store scans at once, so only the 3000 most recent are included. Pick a shorter range or an agent to see them all.</div>
+        )}
+        {!favOnly && date && res.isFetching && (!res.data || res.isPlaceholderData) && <div className="mb-3 text-xs text-muted">Scanning GameBanana for mods in that date range…</div>}
         {!favOnly && res.error && <div className="rounded-md border border-danger/40 bg-danger/10 p-3 text-sm text-danger">{errText(res.error)}</div>}
         {favOnly && !items.length && (
           <Empty icon={<Star size={40} />} title="No favorites here yet">

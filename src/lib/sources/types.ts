@@ -50,12 +50,16 @@ export interface SearchParams {
   sort: string;
   page: number; // 1-based
   showAdult: boolean;
+  /** Only mods uploaded ("added") or last updated ("updated") in [from, to] (ms epoch, either end open). */
+  date?: { field: "added" | "updated"; from?: number; to?: number };
 }
 
 export interface SearchResult {
   items: ModSummary[];
   total: number;
   perPage: number;
+  /** A date range had more mods than the app scans; only the newest ones are shown. */
+  truncated?: boolean;
 }
 
 export interface ModProvider {
