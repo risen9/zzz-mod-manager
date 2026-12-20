@@ -11,6 +11,9 @@ use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, Webv
 pub const LABEL: &str = "overlay";
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+KeyH";
 
+/// Never call this on the main thread (an event handler, a sync command or
+/// run_on_main_thread): on Windows, building a webview there deadlocks the
+/// event loop, which leaves the app looking alive while every command hangs.
 pub fn toggle(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         w.destroy().ok();

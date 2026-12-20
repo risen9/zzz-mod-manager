@@ -320,11 +320,10 @@ fn overlay_data(state: State<AppState>) -> CmdResult<OverlayData> {
 }
 
 /// Show or hide the overlay from the app (Settings has a preview button).
-/// Async so the window is built off the IPC thread.
+/// Async, so the window is built off the main thread (see overlay::toggle).
 #[tauri::command]
-async fn toggle_overlay(app: AppHandle) -> CmdResult<()> {
-    let a = app.clone();
-    app.run_on_main_thread(move || overlay::toggle(&a)).map_err(err)
+async fn toggle_overlay(app: AppHandle) {
+    overlay::toggle(&app);
 }
 
 // ---------------- installing ----------------
@@ -507,7 +506,10 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        overlay::toggle(app);
+                        // This handler runs on the main thread, where building a
+                        // webview deadlocks on Windows and freezes the whole app.
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move { overlay::toggle(&app) });
                     }
                 })
                 .build(),
