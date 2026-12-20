@@ -479,13 +479,9 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
               <Button onClick={checkUpdates} disabled={checking}>
                 <RefreshCw size={14} className={checking ? "animate-spin" : ""} /> 2. Check for updates
               </Button>
-              {settings.data?.fixerPath ? (
+              {settings.data?.fixerPath && (
                 <Button onClick={() => api.openFixer().catch((e) => toast(errText(e), "error"))} title="Opens the ZZZ Mod Fixer you picked in Settings. Run it only on mods that are broken, once each.">
                   3. Open ZZZ Mod Fixer
-                </Button>
-              ) : (
-                <Button onClick={() => openUrl("https://gamebanana.com/tools/23064")} title="Fixes mods broken by a game update. Set its .exe in Settings to open it from here.">
-                  <ExternalLink size={14} /> 3. Get ZZZ Mod Fixer
                 </Button>
               )}
               <Button variant="ghost" onClick={() => patchOk([])}>
