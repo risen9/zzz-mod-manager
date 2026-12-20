@@ -74,6 +74,8 @@ struct AppState {
     data_dir: PathBuf,
     settings: Mutex<Settings>,
     store: Mutex<Store>,
+    /// GameBanana (mod id, file id) pairs downloading or installing right now.
+    active_downloads: Mutex<std::collections::HashSet<(i64, i64)>>,
 }
 
 impl AppState {
@@ -397,8 +399,15 @@ fn report_error(app: &AppHandle, ev: &mut DownloadEvent, e: anyhow::Error) {
 }
 
 /// GameBanana files download directly; the UI already has the metadata.
+/// Returns once the download is queued, not when it finishes.
 #[tauri::command]
-async fn install_from_gamebanana(app: AppHandle, mod_id: i64, file_id: i64, meta: InstallMeta) -> CmdResult<()> {
+async fn install_from_gamebanana(app: AppHandle, state: State<'_, AppState>, mod_id: i64, file_id: i64, meta: InstallMeta) -> CmdResult<()> {
+    // A second click (or a second window of the same mod) must not start the
+    // same file twice: both copies would race to install the same folder.
+    if !state.active_downloads.lock().unwrap().insert((mod_id, file_id)) {
+        let file = meta.source.as_ref().map(|s| s.file_name.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| meta.name.clone());
+        return Err(format!("{file} is already downloading. See Downloads."));
+    }
     let mut ev = DownloadEvent::new("gamebanana", mod_id, file_id, meta.name.clone(), meta.thumbnail_url.clone());
     ev.file_name = meta.source.as_ref().map(|s| s.file_name.clone()).unwrap_or_default();
     app.emit("download", &ev).ok();
@@ -406,9 +415,14 @@ async fn install_from_gamebanana(app: AppHandle, mod_id: i64, file_id: i64, meta
     let file_name = meta.source.as_ref().map(|s| s.file_name.clone()).unwrap_or_default();
     let file_version = meta.source.as_ref().map(|s| s.file_version.clone()).unwrap_or_default();
     meta.source = Some(ModSource { provider: "gamebanana".into(), mod_id, file_id, file_name, file_version });
-    if let Err(e) = download_and_install(&app, &mut ev, &gamebanana::download_url(file_id), meta).await {
-        report_error(&app, &mut ev, e);
-    }
+    // Return as soon as the download is queued so the UI can say it started;
+    // progress and the result arrive as "download" events.
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = download_and_install(&app, &mut ev, &gamebanana::download_url(file_id), meta).await {
+            report_error(&app, &mut ev, e);
+        }
+        app.state::<AppState>().active_downloads.lock().unwrap().remove(&(mod_id, file_id));
+    });
     Ok(())
 }
 
@@ -525,7 +539,7 @@ pub fn run() {
                 log::warn!("{e}");
             }
             let store = Store::load(data_dir.join("library.json"));
-            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store) });
+            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), active_downloads: Mutex::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -127,7 +127,7 @@ src-tauri/src/           Rust backend (Tauri 2)
 
 ### Releasing
 
-Bump `version` in `package.json` and push to `main`. GitHub Actions builds the installer, signs it with the `TAURI_SIGNING_PRIVATE_KEY` repository secret, and publishes a release with a `latest.json` that installed apps update from.
+Add a `## vX.Y.Z` section to `CHANGELOG.md` with the patch notes (CI fails without one), bump `version` in `package.json`, and push to `main`. The notes become the release notes and show in the app's update prompt. GitHub Actions builds the installer, signs it with the `TAURI_SIGNING_PRIVATE_KEY` repository secret, and publishes a release with a `latest.json` that installed apps update from.
 
 ## Contributing
 

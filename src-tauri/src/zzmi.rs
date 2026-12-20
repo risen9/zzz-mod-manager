@@ -16,6 +16,10 @@ impl ZzmiPaths {
     pub fn mods(&self) -> PathBuf {
         self.root.join("Mods")
     }
+    /// Where 3DMigoto loads shader replacements from.
+    pub fn shader_fixes(&self) -> PathBuf {
+        self.root.join("ShaderFixes")
+    }
     pub fn d3dx_ini(&self) -> PathBuf {
         self.root.join("d3dx.ini")
     }

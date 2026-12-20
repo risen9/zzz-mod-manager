@@ -68,6 +68,8 @@ export interface InstalledMod {
   inis: string[];
   /** Absolute path of a preview image shipped in the folder. */
   preview?: string | null;
+  /** Files it puts in ZZMI\ShaderFixes while enabled. */
+  shaderFixes: number;
 }
 
 export interface Profile {
@@ -97,6 +99,7 @@ export interface LibraryView {
 export interface ModOption {
   label: string;
   inis: string[];
+  shaderFixes: number;
   fileCount: number;
   size: number;
 }

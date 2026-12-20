@@ -4,12 +4,14 @@ import { check } from "@tauri-apps/plugin-updater";
 import { ArrowUpCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { errText, useUi } from "../lib/store";
+import { Notes, NotesModal } from "./PatchNotes";
 
 /** Checks GitHub Releases at startup (and every 6 hours) and offers a
  * one-click update. Installs are signature-checked by the updater plugin. */
 export function UpdateBanner({ compact }: { compact?: boolean }) {
   const [update, setUpdate] = useState<Update | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  const [showNotes, setShowNotes] = useState(false);
   const toast = useUi((s) => s.toast);
 
   useEffect(() => {
@@ -70,6 +72,16 @@ export function UpdateBanner({ compact }: { compact?: boolean }) {
       <div className="flex items-center gap-1.5 font-medium text-fg">
         <ArrowUpCircle size={14} className="text-accent" /> Update available: v{update.version}
       </div>
+      {update.body && (
+        <button onClick={() => setShowNotes(true)} className="mt-1 text-muted underline hover:text-fg">
+          What's new?
+        </button>
+      )}
+      {showNotes && (
+        <NotesModal title={`What's new in v${update.version}`} onClose={() => setShowNotes(false)}>
+          <Notes text={update.body ?? ""} />
+        </NotesModal>
+      )}
       {progress === null ? (
         <button onClick={install} className="mt-2 w-full rounded bg-accent py-1.5 font-semibold text-accent-fg hover:brightness-110">
           Update and restart

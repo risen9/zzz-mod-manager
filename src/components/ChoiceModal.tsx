@@ -57,7 +57,7 @@ export function ChoiceModal({ download, onDone }: { download: DownloadEvent | nu
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm">{o.label || "Main folder"}</div>
                 <div className="truncate text-xs text-muted">
-                  {o.inis.join(", ")} · {o.fileCount} files
+                  {[...o.inis, o.shaderFixes ? `${o.shaderFixes} ShaderFixes files` : ""].filter(Boolean).join(", ")} · {o.fileCount} files
                 </div>
               </div>
               <div className="text-xs text-muted">{formatBytes(o.size)}</div>

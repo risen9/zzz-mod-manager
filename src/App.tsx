@@ -4,6 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { FileDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChoiceModal } from "./components/ChoiceModal";
+import { WhatsNew } from "./components/PatchNotes";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import type { DownloadEvent } from "./lib/api";
@@ -111,6 +112,7 @@ export default function App() {
         </div>
       )}
       <ChoiceModal download={choice} onDone={() => setChoice(null)} />
+      <WhatsNew />
       <Toasts />
     </div>
   );
