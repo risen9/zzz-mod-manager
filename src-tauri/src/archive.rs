@@ -116,6 +116,10 @@ pub struct ModOption {
     pub label: String,
     /// The .ini files directly in that folder.
     pub inis: Vec<String>,
+    /// Shader replacement files in a `ShaderFixes` folder inside it, which
+    /// go to ZZMI\ShaderFixes (e.g. censor removers). 0 for normal mods.
+    #[serde(default)]
+    pub shader_fixes: usize,
     pub file_count: usize,
     pub size: u64,
 }
@@ -134,8 +138,13 @@ pub fn is_mod_ini(name: &str) -> bool {
     l.ends_with(".ini") && l != "desktop.ini" && !l.starts_with("disabled")
 }
 
-/// Find mod folders: every folder that directly holds a loadable .ini and
-/// whose parent folders don't. Each one is an option the user can pick
+/// True for a folder named ShaderFixes (3DMigoto's shader replacement folder).
+pub fn is_shader_fixes_dir(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ShaderFixes")
+}
+
+/// Find mod folders: every folder that directly holds a loadable .ini (or a
+/// ShaderFixes folder with files in it) and whose parent folders don't. Each one is an option the user can pick
 /// (most archives have one; variant packs have several).
 pub fn scan(staging: &Path) -> Result<ScanResult> {
     let mut with_ini: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -147,8 +156,13 @@ pub fn scan(staging: &Path) -> Result<ScanResult> {
         let rel = e.path().strip_prefix(staging)?.to_path_buf();
         let name = rel.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let folder = rel.parent().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let parent_name = rel.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if is_mod_ini(&name) {
             with_ini.entry(folder).or_default().push(name);
+        } else if is_shader_fixes_dir(&parent_name) {
+            // ShaderFixes/x.txt makes the folder holding ShaderFixes a mod.
+            let holder = rel.parent().and_then(|p| p.parent()).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            with_ini.entry(holder).or_default();
         } else if ["dll", "exe", "asi", "bat", "cmd", "ps1"].contains(&ext_of(&rel).as_str()) {
             ignored.push(rel.to_string_lossy().replace('\\', "/"));
         }
@@ -161,14 +175,17 @@ pub fn scan(staging: &Path) -> Result<ScanResult> {
     let mut options = vec![];
     for label in roots {
         let dir = if label.is_empty() { staging.to_path_buf() } else { staging.join(&label) };
-        let (mut size, mut file_count) = (0, 0);
+        let (mut size, mut file_count, mut shader_fixes) = (0, 0, 0);
         for e in WalkDir::new(&dir).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
             size += e.metadata().map(|m| m.len()).unwrap_or(0);
             file_count += 1;
+            if e.path().parent().and_then(|p| p.file_name()).is_some_and(|n| is_shader_fixes_dir(&n.to_string_lossy())) {
+                shader_fixes += 1;
+            }
         }
         let mut inis = with_ini[&label].clone();
         inis.sort();
-        options.push(ModOption { label, inis, file_count, size });
+        options.push(ModOption { label, inis, shader_fixes, file_count, size });
     }
     Ok(ScanResult { options, ignored })
 }

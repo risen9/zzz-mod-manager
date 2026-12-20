@@ -7,6 +7,13 @@
 //! use). The disk is the source of truth: folders the user already had, or
 //! adds by hand, are picked up automatically; `library.json` only adds what
 //! the disk can't say (GameBanana source, thumbnail, profiles).
+//!
+//! ShaderFixes mods (shader replacements such as censor removers) keep their
+//! files in a `ShaderFixes` folder inside the mod folder like any other mod.
+//! 3DMigoto only loads those from ZZMI\ShaderFixes, so while such a mod is
+//! enabled its files are copied there, and removed again when it's disabled
+//! or uninstalled. `Library::shader_owned` records which files the app put
+//! there, so files the user added by hand are never touched.
 
 use crate::archive::{self, ModOption, ScanResult};
 use crate::zzmi::ZzmiPaths;
@@ -66,6 +73,9 @@ pub struct InstalledMod {
     /// A preview image the author shipped in the folder (absolute path).
     #[serde(default)]
     pub preview: Option<String>,
+    /// Files it puts in ZZMI\ShaderFixes while enabled (0 for most mods).
+    #[serde(default)]
+    pub shader_fixes: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -85,6 +95,9 @@ pub struct Library {
     /// True after "Launch Vanilla" disabled every mod; "Launch Modded" restores.
     #[serde(default)]
     pub vanilla_mode: bool,
+    /// File names in ZZMI\ShaderFixes that this app copied there -> mod id.
+    #[serde(default)]
+    pub shader_owned: BTreeMap<String, String>,
 }
 
 impl Default for Library {
@@ -94,6 +107,7 @@ impl Default for Library {
             profiles: vec![Profile { id: "default".into(), name: "Default".into(), enabled: vec![] }],
             active_profile: "default".into(),
             vanilla_mode: false,
+            shader_owned: BTreeMap::new(),
         }
     }
 }
@@ -304,6 +318,7 @@ impl Store {
                     adopted: true,
                     inis: vec![],
                     preview: None,
+                    shader_fixes: 0,
                 },
             };
             m.folder = base;
@@ -311,9 +326,11 @@ impl Store {
             m.enabled = enabled;
             m.inis = inis;
             m.preview = preview;
+            m.shader_fixes = shader_sources(&dir).len();
             kept.push(m);
         }
         self.lib.mods = kept;
+        let _ = self.sync_shader_fixes(z);
 
         // The active profile mirrors the disk, so toggling a folder by hand
         // (or in another tool) doesn't get undone by switching profiles later.
@@ -427,6 +444,7 @@ impl Store {
             adopted: false,
             inis,
             preview,
+            shader_fixes: shader_sources(&target).len(),
         };
         if enable && !self.lib.vanilla_mode {
             let active = self.lib.active_profile.clone();
@@ -435,7 +453,9 @@ impl Store {
             }
         }
         self.lib.mods.push(m.clone());
+        let clashes = self.sync_shader_fixes(z);
         self.save()?;
+        shader_clash_error(&m, &clashes)?;
         Ok(m)
     }
 
@@ -475,7 +495,9 @@ impl Store {
                 p.enabled.push(id.to_string());
             }
         }
-        self.save()
+        let clashes = self.sync_shader_fixes(z);
+        self.save()?;
+        shader_clash_error(&self.lib.mods[idx], &clashes)
     }
 
     /// Send a mod's folder to the Recycle Bin.
@@ -489,6 +511,7 @@ impl Store {
         for p in &mut self.lib.profiles {
             p.enabled.retain(|x| x != id);
         }
+        self.sync_shader_fixes(z);
         self.save()
     }
 
@@ -509,6 +532,11 @@ impl Store {
             let on = want.contains(&self.lib.mods[i].id);
             if let Err(e) = self.place(z, i, on) {
                 errors.push(e.to_string());
+            }
+        }
+        for (id, file) in self.sync_shader_fixes(z) {
+            if let Some(m) = self.lib.mods.iter().find(|m| m.id == id) {
+                errors.push(clash_text(&m.name, &[file]));
             }
         }
         if !errors.is_empty() {
@@ -565,6 +593,60 @@ impl Store {
         }
         let active = self.lib.active_profile.clone();
         self.apply_profile(z, &active)
+    }
+
+    // ---------- ShaderFixes ----------
+
+    /// Make ZZMI\ShaderFixes match the enabled mods: copy in the files of
+    /// enabled ShaderFixes mods, remove the ones this app put there for mods
+    /// that are now off or gone. Returns (mod id, file) for files it couldn't
+    /// place because a different file with that name is already there.
+    pub fn sync_shader_fixes(&mut self, z: &ZzmiPaths) -> Vec<(String, String)> {
+        let mut want: BTreeMap<String, (String, PathBuf)> = BTreeMap::new(); // file -> (mod id, source)
+        for m in self.lib.mods.iter().filter(|m| m.enabled && m.shader_fixes > 0) {
+            for src in shader_sources(&self.dir_of(z, m)) {
+                let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+                want.entry(name).or_insert((m.id.clone(), src));
+            }
+        }
+        if want.is_empty() && self.lib.shader_owned.is_empty() {
+            return vec![];
+        }
+        let dest_dir = z.shader_fixes();
+        let before = self.lib.shader_owned.clone();
+        // Files we placed that are no longer wanted (or now belong to another mod).
+        let stale: Vec<String> = self.lib.shader_owned.iter().filter(|(f, id)| want.get(*f).is_none_or(|(w, _)| w != *id)).map(|(f, _)| f.clone()).collect();
+        for f in stale {
+            let p = dest_dir.join(&f);
+            if !p.exists() || fs::remove_file(&p).is_ok() {
+                self.lib.shader_owned.remove(&f);
+            }
+        }
+        let mut clashes = vec![];
+        if !want.is_empty() {
+            fs::create_dir_all(&dest_dir).ok();
+        }
+        for (f, (id, src)) in want {
+            let dest = dest_dir.join(&f);
+            let ours = self.lib.shader_owned.get(&f) == Some(&id);
+            if dest.exists() && !ours {
+                // Already there from a manual install: adopt it if identical.
+                if same_file(&src, &dest) {
+                    self.lib.shader_owned.insert(f, id);
+                } else {
+                    clashes.push((id, f));
+                }
+                continue;
+            }
+            if (!dest.exists() || !same_file(&src, &dest)) && fs::copy(&src, &dest).is_err() {
+                continue;
+            }
+            self.lib.shader_owned.insert(f, id);
+        }
+        if self.lib.shader_owned != before {
+            self.save().ok();
+        }
+        clashes
     }
 
     // ---------- inspection ----------
@@ -659,6 +741,39 @@ impl Store {
         out.sort_by_key(|m| m.name.to_lowercase());
         out
     }
+}
+
+/// Files in `ShaderFixes` folders inside a mod folder (skipping DISABLED* folders).
+fn shader_sources(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = WalkDir::new(dir)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !is_disabled_name(e))
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file() && e.path().parent().and_then(|p| p.file_name()).is_some_and(|n| archive::is_shader_fixes_dir(&n.to_string_lossy())))
+        .map(|e| e.into_path())
+        .collect();
+    out.sort();
+    out
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) if x.len() == y.len() => fs::read(a).ok() == fs::read(b).ok(),
+        _ => false,
+    }
+}
+
+fn clash_text(name: &str, files: &[String]) -> String {
+    format!(
+        "{name}: ZZMI\\ShaderFixes already has a different {} ({}), probably from another mod or a manual install. Remove it there, then turn {name} off and on again.",
+        if files.len() == 1 { "file with the same name" } else { "set of files with the same names" },
+        files.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+    )
+}
+
+fn shader_clash_error(m: &InstalledMod, clashes: &[(String, String)]) -> Result<()> {
+    let files: Vec<String> = clashes.iter().filter(|(id, _)| *id == m.id).map(|(_, f)| f.clone()).collect();
+    if files.is_empty() { Ok(()) } else { bail!("{}", clash_text(&m.name, &files)) }
 }
 
 fn is_disabled_name(e: &walkdir::DirEntry) -> bool {
@@ -804,7 +919,7 @@ pub fn stage(staging_root: &Path, archive_path: &Path) -> Result<Staged> {
         if !scan.ignored.is_empty() {
             bail!("This has no mod .ini files, only {}. It's probably a tool; install it by hand.", scan.ignored.join(", "));
         }
-        bail!("No .ini files found, so this doesn't look like a ZZMI mod.");
+        bail!("No .ini files or ShaderFixes folder found, so this doesn't look like a ZZMI mod.");
     }
     Ok(Staged { staging_id, scan })
 }
@@ -1055,6 +1170,55 @@ mod tests {
         assert_eq!(o.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Alpha", "Zed"]);
         assert_eq!(o[1].keys.len(), 1);
         assert_eq!(o[1].keys[0].key, "VK_UP");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn shader_fixes_mods() {
+        let (root, z) = fake_zzmi();
+        let staging = root.join("staging");
+        let mut s = Store::load(root.join("library.json"));
+        // Like "Censor Remover": no .ini, only ShaderFixes files and a readme.
+        let zp = root.join("cr.zip");
+        make_zip(&zp, &[("README.txt", "x"), ("ShaderFixes/aa-ps_replace.txt", "A"), ("ShaderFixes/aa-ps_replace.bin", "B")]);
+        let st = stage(&staging, &zp).unwrap();
+        assert_eq!(st.scan.options.len(), 1);
+        assert_eq!(st.scan.options[0].shader_fixes, 2);
+        let meta = InstallMeta { name: "Censor Remover".into(), ..Default::default() };
+        let m = s.finalize(&z, &staging, &st.staging_id, &[0], meta, true).unwrap();
+        assert_eq!(m.shader_fixes, 2);
+        let sf = z.shader_fixes();
+        assert_eq!(fs::read_to_string(sf.join("aa-ps_replace.txt")).unwrap(), "A");
+        assert!(sf.join("aa-ps_replace.bin").exists());
+
+        // A file the user put there by hand is never touched.
+        fs::write(sf.join("manual-ps_replace.txt"), "M").unwrap();
+        s.set_enabled(&z, &m.id, false).unwrap();
+        assert!(!sf.join("aa-ps_replace.txt").exists());
+        assert!(sf.join("manual-ps_replace.txt").exists());
+        s.set_enabled(&z, &m.id, true).unwrap();
+        assert!(sf.join("aa-ps_replace.txt").exists());
+
+        // Vanilla launch removes them, modded puts them back.
+        s.vanilla(&z).unwrap();
+        assert!(!sf.join("aa-ps_replace.bin").exists());
+        s.modded(&z).unwrap();
+        assert!(sf.join("aa-ps_replace.bin").exists());
+
+        s.uninstall(&z, &m.id).unwrap();
+        assert!(!sf.join("aa-ps_replace.txt").exists());
+        assert!(sf.join("manual-ps_replace.txt").exists());
+        assert!(s.lib.shader_owned.is_empty());
+
+        // Same files already installed by hand: adopted. A different file: reported, not overwritten.
+        fs::write(sf.join("aa-ps_replace.txt"), "A").unwrap();
+        fs::write(sf.join("aa-ps_replace.bin"), "OTHER").unwrap();
+        let st = stage(&staging, &zp).unwrap();
+        let meta = InstallMeta { name: "Censor Remover".into(), ..Default::default() };
+        let e = s.finalize(&z, &staging, &st.staging_id, &[0], meta, true).unwrap_err().to_string();
+        assert!(e.contains("aa-ps_replace.bin"), "{e}");
+        assert_eq!(fs::read_to_string(sf.join("aa-ps_replace.bin")).unwrap(), "OTHER");
+        assert_eq!(s.lib.shader_owned.len(), 1);
         fs::remove_dir_all(root).ok();
     }
 

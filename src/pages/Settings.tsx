@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { Archive, ArchiveRestore, Check, Keyboard, Search, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { AllNotesModal } from "../components/PatchNotes";
 import { Button, PageHeader, Toggle } from "../components/ui";
 import type { Settings } from "../lib/api";
 import { api, formatBytes } from "../lib/api";
@@ -64,6 +65,7 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
   const { accent, setAccent, sidebarCollapsed, setSidebarCollapsed } = usePrefs();
   const waiting = useUi((s) => Object.values(s.downloads).some((d) => ["queued", "downloading", "extracting", "choose"].includes(d.status)));
   const [storageBusy, setStorageBusy] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
   const storage = async (fn: () => Promise<void>) => {
     setStorageBusy(true);
     try {
@@ -288,10 +290,14 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
               <div className="text-sm">ZZZ Mod Manager {version.data && `v${version.data}`}</div>
               <div className="text-xs text-muted">The app checks for updates when it starts and shows a button in the sidebar when one is ready.</div>
             </div>
-            <Button onClick={() => window.dispatchEvent(new Event("check-for-updates"))}>Check for updates</Button>
+            <div className="flex shrink-0 gap-2">
+              <Button onClick={() => setShowNotes(true)}>Patch notes</Button>
+              <Button onClick={() => window.dispatchEvent(new Event("check-for-updates"))}>Check for updates</Button>
+            </div>
           </div>
         </Section>
 
+        {showNotes && <AllNotesModal onClose={() => setShowNotes(false)} />}
         <div className="text-xs text-muted">ZZZ Mod Manager is a fan-made tool, not affiliated with HoYoverse, XXMI or GameBanana.</div>
       </div>
     </div>
