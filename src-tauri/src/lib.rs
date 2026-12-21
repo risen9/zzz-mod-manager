@@ -4,6 +4,7 @@ mod gamebanana;
 mod libs;
 mod mods;
 mod overlay;
+mod persist;
 mod reload;
 mod zzmi;
 

@@ -80,6 +80,10 @@ pub struct InstalledMod {
     /// mods (e.g. a physics or body mod rather than an outfit).
     #[serde(default)]
     pub allow_both: bool,
+    /// Its d3dx_user.ini lines from when it was last turned off, put back
+    /// when it's turned on so variant choices survive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_vars: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -346,6 +350,7 @@ impl Store {
                     preview: None,
                     shader_fixes: 0,
                     allow_both: false,
+                    saved_vars: vec![],
                 },
             };
             m.folder = base;
@@ -358,6 +363,13 @@ impl Store {
         }
         self.lib.mods = kept;
         let _ = self.sync_shader_fixes(z);
+        // 3DMigoto drops the lines of mods it hasn't loaded yet whenever it
+        // saves (e.g. a mod turned on but the game not reloaded). Put the
+        // saved ones of every enabled mod back.
+        let saved: Vec<String> = self.lib.mods.iter().filter(|m| m.enabled).flat_map(|m| m.saved_vars.iter().cloned()).collect();
+        if let Err(e) = crate::persist::put_back(&z.d3dx_user_ini(), &saved) {
+            log::warn!("couldn't restore saved variants: {e}");
+        }
 
         // The active profile mirrors the disk, so toggling a folder by hand
         // (or in another tool) doesn't get undone by switching profiles later.
@@ -473,6 +485,7 @@ impl Store {
             preview,
             shader_fixes: shader_sources(&target).len(),
             allow_both: false,
+            saved_vars: vec![],
         };
         if enable && !self.lib.vanilla_mode {
             let active = self.lib.active_profile.clone();
@@ -495,6 +508,7 @@ impl Store {
             return Ok(());
         }
         let from = self.dir_of(z, m);
+        let saved = if enable { vec![] } else { crate::persist::snapshot(&z.d3dx_user_ini(), &from, &m.folder) };
         let new_name = if enable { m.folder.clone() } else { format!("{DISABLED_PREFIX}{}", m.folder) };
         let to = z.mods().join(&new_name);
         if to.exists() {
@@ -506,6 +520,12 @@ impl Store {
         let m = &mut self.lib.mods[idx];
         m.disk_name = new_name;
         m.enabled = enable;
+        if !saved.is_empty() {
+            m.saved_vars = saved;
+        }
+        if enable && let Err(e) = crate::persist::put_back(&z.d3dx_user_ini(), &m.saved_vars) {
+            log::warn!("couldn't restore saved variants of {}: {e}", m.name);
+        }
         if let Some(p) = &m.preview {
             m.preview = Some(to.join(Path::new(p).file_name().unwrap_or_default()).to_string_lossy().to_string());
         }
