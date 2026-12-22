@@ -10,6 +10,8 @@ developers: what changed for them, in plain words.
 
 ### Fixed
 - **Mods keep their variant choices when you turn them off and on.** Outfit toggles and other settings a mod remembers (saved in `d3dx_user.ini`) used to reset to the mod's defaults after it was turned off, because the game forgets settings of mods it isn't loading. The app now saves them when a mod is turned off, including by switching skins or profiles, and puts them back when it's turned on.
+- **The in-game overlay shows every mod's hotkeys.** With many mods, the overlay cut off whole mods past the fourth column. It now adds columns and shrinks the text until everything fits on screen.
+- Hotkey labels no longer show commented-out lines from a mod's .ini (like `$muscles = 0,0,0` or `,3,3`). Those keys now list the settings they change instead.
 
 ## v0.3.0
 
