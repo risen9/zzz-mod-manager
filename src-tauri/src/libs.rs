@@ -139,13 +139,22 @@ pub fn check(core: &[PathBuf], mods: &[(String, PathBuf)], read: impl Fn(&Path) 
 }
 
 /// .ini files in the ZZMI folder outside Mods (ZZMI's own Core includes).
+/// Core is read to any depth: ZZMI keeps its libraries several folders down,
+/// e.g. `namespace = ZZMI` in Core\ZZMI\Libraries\SlotFix\Resources.
 pub fn core_inis(zzmi_root: &Path) -> Vec<PathBuf> {
     WalkDir::new(zzmi_root)
-        .max_depth(4)
         .into_iter()
         .filter_entry(|e| {
             let n = e.file_name().to_string_lossy().to_lowercase();
-            e.depth() == 0 || !(n == "mods" || n.starts_with("disabled") || n == "shadercache" || n == "shaderfixes")
+            let in_core = e
+                .path()
+                .strip_prefix(zzmi_root)
+                .ok()
+                .and_then(|p| p.components().next())
+                .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("core"));
+            e.depth() == 0
+                || !(n == "mods" || n.starts_with("disabled") || n == "shadercache" || n == "shaderfixes")
+                    && (in_core || e.depth() <= 4)
         })
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file() && archive::is_mod_ini(&e.file_name().to_string_lossy()) && e.file_name() != "d3dx_user.ini")
@@ -204,6 +213,34 @@ mod tests {
         let issues = check(&core_inis(&root), &mods, read);
         assert_eq!(issues.len(), 1);
         assert_eq!((issues[0].kind.as_str(), issues[0].mods.clone()), ("duplicate", vec!["A".to_string(), "B".to_string()]));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Same folder layout as the ZZMI package (Dec 2026).
+    #[test]
+    fn finds_libraries_built_into_zzmi() {
+        let root = std::env::temp_dir().join(format!("zmm-libs-{}", uuid::Uuid::new_v4()));
+        let w = |p: &str, s: &str| {
+            let f = root.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        };
+        w("Core/ZZMI/main.ini", "namespace = ZZMIv1\n");
+        w("Core/ZZMI/Libraries/SlotFix/SlotFix.ini", "namespace = SlotFix\n");
+        w("Core/ZZMI/Libraries/SlotFix/Resources/Resources.ini", "namespace = ZZMI\n");
+        w("Mods/Ellen/e.ini", "[TextureOverrideX]\nResource\\ZZMI\\Diffuse = ref ResourceA\nrun = CommandList\\ZZMI\\SetTextures\nrun = CommandList\\RabbitFX\\Run\n");
+        w("Mods/SlotFix/SlotFix.ini", "namespace = SlotFix\n");
+        let m = |n: &str| (n.to_string(), root.join("Mods").join(n));
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+
+        // ZZMI is there; RabbitFX really is missing.
+        let issues = check(&core_inis(&root), &[m("Ellen")], read);
+        assert_eq!(issues.iter().map(|i| (i.kind.as_str(), i.name.as_str())).collect::<Vec<_>>(), vec![("missing", "RabbitFX")]);
+
+        // A separate copy of a library ZZMI already has: only the mod is listed.
+        let issues = check(&core_inis(&root), &[m("SlotFix")], read);
+        assert_eq!(issues.len(), 1);
+        assert_eq!((issues[0].kind.as_str(), issues[0].mods.clone()), ("duplicate", vec!["SlotFix".to_string()]));
         std::fs::remove_dir_all(root).ok();
     }
 }

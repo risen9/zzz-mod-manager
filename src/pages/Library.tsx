@@ -507,6 +507,10 @@ export function LibraryPage({ view, onChoose }: { view?: LibraryView; onChoose: 
                       <span>
                         <span className="font-medium text-fg">{i.name}</span> isn't installed or is turned off, but {names.join(", ")} {names.length > 1 ? "need" : "needs"} it.
                       </span>
+                    ) : names.length === 1 ? (
+                      <span>
+                        <span className="font-medium text-fg">{i.name}</span> already comes with ZZMI, and {names[0]} loads another copy.
+                      </span>
                     ) : (
                       <span>
                         <span className="font-medium text-fg">{i.name}</span> is loaded twice, by {names.join(" and ")}. Turn one off.
