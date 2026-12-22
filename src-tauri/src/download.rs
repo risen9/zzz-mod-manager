@@ -80,11 +80,12 @@ async fn fetch_with(url: &str, dir: &Path, fallback_name: &(dyn Fn() -> String +
         stalled = if job.received > before { 1 } else { stalled + 1 };
         log::warn!("download try {tries} of {url} failed at {} of {} bytes: {err:#}", job.received, job.total);
         if stalled >= MAX_STALLED_TRIES || tries >= MAX_TRIES {
+            let why = root_cause(&err);
+            if job.received == 0 {
+                bail!("Couldn't download the file (nothing arrived after {tries} tries). GameBanana may be busy; click Retry to try again. Last error: {why}");
+            }
             let got = if job.total > 0 { format!("{} of {}", mb(job.received), mb(job.total)) } else { mb(job.received) };
-            bail!(
-                "The download kept getting cut off ({got} after {tries} tries). GameBanana may be busy; click Retry to try again. Last error: {}",
-                root_cause(&err)
-            );
+            bail!("The download kept getting cut off ({got} after {tries} tries). GameBanana may be busy; click Retry to try again. Last error: {why}");
         }
         let what = if job.received > 0 { "Resuming" } else { "Retrying" };
         progress(Progress {
@@ -378,6 +379,14 @@ mod tests {
         let e = r.unwrap_err().to_string();
         assert!(e.contains("kept getting cut off") && e.contains("5 tries"), "{e}");
         assert_eq!(srv.ranges.lock().unwrap().len(), MAX_STALLED_TRIES as usize);
+    }
+
+    #[tokio::test]
+    async fn says_when_nothing_arrived() {
+        let srv = serve(body(), vec![Plan::Status(503)]);
+        let (r, _, _d) = run(&srv).await;
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("nothing arrived after 5 tries") && e.contains("503"), "{e}");
     }
 
     #[tokio::test]
