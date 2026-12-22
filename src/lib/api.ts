@@ -176,6 +176,8 @@ export interface DownloadEvent {
   received: number;
   total: number;
   error?: string | null;
+  /** Shown under the progress bar, e.g. while a cut-off download is resumed. */
+  note?: string | null;
   staged?: Staged | null;
   meta?: InstallMeta | null;
 }

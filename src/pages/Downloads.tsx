@@ -126,6 +126,7 @@ function Detail({ d, showFile }: { d: DownloadEvent; showFile?: boolean }) {
             {formatBytes(d.received)}
             {d.total ? ` of ${formatBytes(d.total)} · ${pct}%` : ""}
           </div>
+          {d.note && <div className="mt-0.5 text-xs text-accent">{d.note}</div>}
         </>
       )}
       {d.error && <div className="selectable mt-1 text-xs text-danger">{d.error}</div>}

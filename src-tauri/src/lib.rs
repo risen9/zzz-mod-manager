@@ -1,4 +1,5 @@
 mod archive;
+mod download;
 mod game;
 mod gamebanana;
 mod libs;
@@ -8,7 +9,6 @@ mod persist;
 mod reload;
 mod zzmi;
 
-use futures_util::StreamExt;
 use mods::{InstallMeta, InstalledMod, Library, ModHelp, ModSource, Staged, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
-use tokio::io::AsyncWriteExt;
 use zzmi::{ZzmiPaths, ZzmiStatus};
 
 type CmdResult<T> = Result<T, String>;
@@ -473,6 +472,8 @@ struct DownloadEvent {
     received: u64,
     total: u64,
     error: Option<String>,
+    /// Shown under the progress bar, e.g. while waiting to resume a cut-off download.
+    note: Option<String>,
     staged: Option<Staged>,
     meta: Option<InstallMeta>,
 }
@@ -491,6 +492,7 @@ impl DownloadEvent {
             received: 0,
             total: 0,
             error: None,
+            note: None,
             staged: None,
             meta: None,
         }
@@ -535,47 +537,33 @@ async fn download_and_install(app: &AppHandle, ev: &mut DownloadEvent, url: &str
     let state = app.state::<AppState>();
     let z = state.zzmi().map_err(anyhow::Error::msg)?;
 
-    let res = reqwest::Client::builder()
-        .user_agent(concat!("ZZZModManager/", env!("CARGO_PKG_VERSION")))
-        .build()?
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?;
-    // Prefer the server's file name (it carries the real extension), else the URL's.
-    let from_header = res
-        .headers()
-        .get(reqwest::header::CONTENT_DISPOSITION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split("filename=").nth(1))
-        .map(|f| f.trim_matches(|c| c == '"' || c == ';' || c == ' ').to_string());
-    let from_url = res.url().path_segments().and_then(|mut s| s.next_back().map(urlencoding_decode));
-    let file_name = from_header
-        .or(from_url)
-        .filter(|s| !s.is_empty() && !s.contains(['/', '\\']) && s.contains('.'))
-        .or_else(|| meta.source.as_ref().map(|s| s.file_name.clone()).filter(|n| n.contains('.')))
-        .unwrap_or_else(|| format!("{}-{}.zip", ev.mod_id, ev.file_id));
     let dl_dir = state.data_dir.join("downloads").join(&ev.id);
     tokio::fs::create_dir_all(&dl_dir).await?;
-    let dest = dl_dir.join(&file_name);
-
-    ev.total = res.content_length().unwrap_or(0);
     ev.status = "downloading".into();
     app.emit("download", &*ev).ok();
-    let mut out = tokio::fs::File::create(&dest).await?;
-    let mut stream = res.bytes_stream();
-    let mut last = std::time::Instant::now();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
-        out.write_all(&chunk).await?;
-        ev.received += chunk.len() as u64;
-        if last.elapsed().as_millis() > 200 {
-            app.emit("download", &*ev).ok();
-            last = std::time::Instant::now();
+    let fallback = || meta.source.as_ref().map(|s| s.file_name.clone()).filter(|n| n.contains('.')).unwrap_or_else(|| format!("{}-{}.zip", ev.mod_id, ev.file_id));
+    let mut report = ev.clone();
+    let dest = download::fetch(url, &dl_dir, &fallback, &mut |p| {
+        report.received = p.received;
+        report.total = p.total;
+        report.note = p.note;
+        if report.file_name.is_empty() {
+            report.file_name = p.file_name.to_string();
         }
-    }
-    out.flush().await?;
-    drop(out);
+        app.emit("download", &report).ok();
+    })
+    .await;
+    ev.received = report.received;
+    ev.total = report.total;
+    ev.note = None;
+    ev.file_name = report.file_name.clone();
+    let dest = match dest {
+        Ok(d) => d,
+        Err(e) => {
+            std::fs::remove_dir_all(&dl_dir).ok();
+            return Err(e);
+        }
+    };
 
     ev.status = "extracting".into();
     app.emit("download", &*ev).ok();
@@ -599,10 +587,6 @@ async fn download_and_install(app: &AppHandle, ev: &mut DownloadEvent, url: &str
     app.emit("download", &*ev).ok();
     app.emit("library-changed", ()).ok();
     Ok(())
-}
-
-fn urlencoding_decode(s: &str) -> String {
-    url::form_urlencoded::parse(format!("x={s}").as_bytes()).next().map(|(_, v)| v.to_string()).unwrap_or_else(|| s.to_string())
 }
 
 #[tauri::command]
