@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ModKeys } from "../lib/api";
 import { api } from "../lib/api";
 import { describe, prettyHotkey, prettyKey } from "../lib/keys";
@@ -11,14 +11,21 @@ const COL_WIDTH = 330;
 const ROW_PX = 24;
 const MOD_HEADER_PX = 38;
 
-/** How many columns the list needs to fit the screen height (at most 4). */
+const MIN_ZOOM = 0.5;
+
+/** Columns that fit across the screen at a zoom level. */
+function maxColumns(zoom: number): number {
+  return Math.max(1, Math.floor((window.innerWidth - 48) / zoom / (COL_WIDTH + 12)));
+}
+
+/** A first guess at how many columns the list needs to fit the screen height. */
 function columnsFor(mods: ModKeys[]): number {
   const rows = mods.reduce(
     (n, m) => n + MOD_HEADER_PX + m.keys.length * ROW_PX,
     0,
   );
   const usable = window.innerHeight * 0.8;
-  return Math.max(1, Math.min(4, Math.ceil(rows / usable)));
+  return Math.max(1, Math.min(maxColumns(1), Math.ceil(rows / usable)));
 }
 
 /** The in-game overlay: a click-through window over the game, opened and
@@ -37,16 +44,38 @@ export function Overlay() {
   }, []);
 
   const d = data.data;
-  const mods = d?.mods ?? [];
-  const cols = columnsFor(mods);
+  const mods = useMemo(() => d?.mods ?? [], [d]);
   const total = mods.reduce((n, m) => n + m.keys.length, 0);
+  // The overlay can't be scrolled (it's click-through), so everything has to
+  // fit: start from a guess, then add columns and shrink until nothing
+  // overflows the list.
+  const [fit, setFit] = useState({ key: "", cols: 1, zoom: 1 });
+  const fitKey = `${mods.length}:${total}:${window.innerWidth}x${window.innerHeight}`;
+  const cur = useMemo(
+    () => (fit.key === fitKey ? fit : { key: fitKey, cols: columnsFor(mods), zoom: 1 }),
+    [fit, fitKey, mods],
+  );
+  const { cols, zoom } = cur;
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el || !mods.length) return;
+    const over = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+    if (!over) {
+      if (fit !== cur) setFit(cur);
+      return;
+    }
+    if (cols < maxColumns(zoom)) setFit({ ...cur, cols: cols + 1 });
+    else if (zoom > MIN_ZOOM) setFit({ ...cur, zoom: Math.max(MIN_ZOOM, zoom - 0.05) });
+  }, [cur, fit, cols, zoom, mods.length]);
 
   return (
     <div
       className={clsx(
-        "fixed top-[6vh] flex max-h-[88vh] flex-col",
+        "fixed top-[6vh] flex flex-col",
         d?.side === "left" ? "left-6" : "right-6",
       )}
+      style={{ zoom, maxHeight: (window.innerHeight * 0.88) / zoom }}
     >
       <div
         className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 text-white shadow-2xl"
@@ -72,12 +101,13 @@ export function Overlay() {
           )}
         </div>
         <div
+          ref={list}
           className="min-h-0 overflow-hidden px-3 py-2"
           style={{
             columnCount: cols,
             columnGap: 12,
             columnFill: "auto",
-            maxHeight: "80vh",
+            maxHeight: (window.innerHeight * 0.8) / zoom,
           }}
         >
           {data.error && (
