@@ -933,6 +933,17 @@ pub fn texture_hashes(ini: &str) -> HashSet<String> {
     out
 }
 
+/// A commented-out line of code (`$var = 0,1,2`, `key = VK_UP`) or a bare
+/// list of values (`,3,3`), not words describing the key.
+fn is_code_comment(c: &str) -> bool {
+    if !c.chars().any(|ch| ch.is_alphabetic()) {
+        return true;
+    }
+    let Some((name, _)) = c.split_once('=') else { return false };
+    let name = name.trim();
+    !name.is_empty() && name.chars().all(|ch| ch.is_alphanumeric() || "$\\_.".contains(ch))
+}
+
 /// Pull [Key*] sections out of an ini.
 pub fn parse_keys(ini: &str, file: &str) -> Vec<KeyBind> {
     let mut out: Vec<KeyBind> = vec![];
@@ -960,7 +971,7 @@ pub fn parse_keys(ini: &str, file: &str) -> Vec<KeyBind> {
         }
         if let Some(c) = t.strip_prefix(';') {
             let c = c.trim().trim_matches(['-', '=', '*', '#']).trim();
-            if !c.is_empty() {
+            if !c.is_empty() && !is_code_comment(c) {
                 comments.push(c.to_string());
             }
             continue;
@@ -1237,6 +1248,11 @@ mod tests {
         assert_eq!(k[0].vars, vec!["$swapvar = 0,1,2".to_string()]);
         let h = texture_hashes(ini);
         assert_eq!(h, HashSet::from(["abc123".to_string()]));
+
+        // Commented-out code and bare value lists aren't descriptions.
+        let ini = ";$muscles = 0,0,0,0\n[KeyMuscles]\nkey = 6\n$muscles = 0,1\n; ,3,3\n[KeyTop]\nkey = VK_UP\n; Cycle tops\n[KeyTop2]\nkey = 7\n";
+        let k = parse_keys(ini, "a.ini");
+        assert_eq!(k.iter().map(|k| k.comment.as_str()).collect::<Vec<_>>(), vec!["", "", "Cycle tops"]);
     }
 
     #[test]
