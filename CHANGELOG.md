@@ -11,6 +11,7 @@ developers: what changed for them, in plain words.
 ### Fixed
 - **Mods keep their variant choices when you turn them off and on.** Outfit toggles and other settings a mod remembers (saved in `d3dx_user.ini`) used to reset to the mod's defaults after it was turned off, because the game forgets settings of mods it isn't loading. The app now saves them when a mod is turned off, including by switching skins or profiles, and puts them back when it's turned on.
 - **Downloads that get cut off now resume on their own.** GameBanana sometimes drops a download part way, which used to fail with "error decoding response body" until you clicked Retry. The app now picks up where it stopped (or starts that file over if the server can't resume) and tries up to 5 times, showing "Connection dropped. Resuming…" under the progress bar. A download that stalls for a minute counts as dropped too. If it still can't finish, the error says how much arrived and that GameBanana may be busy.
+- **No more false "ZZMI isn't installed" warning.** My Mods listed mods as missing a library called ZZMI even though it was there. Libraries that come with ZZMI are now recognized, and ones that really are missing, like RabbitFX, still get a warning.
 
 ## v0.3.0
 
