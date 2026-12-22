@@ -20,6 +20,10 @@ impl ZzmiPaths {
     pub fn shader_fixes(&self) -> PathBuf {
         self.root.join("ShaderFixes")
     }
+    /// Where 3DMigoto saves `persist` variables (mods' variant choices).
+    pub fn d3dx_user_ini(&self) -> PathBuf {
+        self.root.join("d3dx_user.ini")
+    }
     pub fn d3dx_ini(&self) -> PathBuf {
         self.root.join("d3dx.ini")
     }
